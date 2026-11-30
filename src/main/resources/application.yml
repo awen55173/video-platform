@@ -1,12 +1,27 @@
 spring:
   application:
     name: mos
-  # 仅用于第 02-1 步空工程启动验证，第 02-4 步配置真实数据源时移除
-  autoconfigure:
-    exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:mos}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MOS_DB_USER:mos}
+    password: ${MOS_DB_PASSWORD}
+    hikari:
+      pool-name: MosHikariPool
+      minimum-idle: 5
+      maximum-pool-size: 20
+      connection-timeout: 30000
+  data:
+    redis:
+      host: ${MOS_REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      database: ${REDIS_DATABASE:0}
+      password: ${REDIS_PASSWORD}
+      timeout: 3s
 
 server:
-  port: 8101
+  port: ${SERVER_PORT:8101}
   servlet:
     context-path: /api

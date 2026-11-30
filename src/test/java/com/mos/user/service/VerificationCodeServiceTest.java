@@ -3,6 +3,7 @@ package com.mos.user.service;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.infra.MailSender;
+import com.mos.user.service.impl.VerificationCodeServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,7 +44,7 @@ class VerificationCodeServiceTest {
     @BeforeEach
     void setUp() {
         store = new HashMap<>();
-        verificationCodeService = new VerificationCodeService(redisTemplate, mailSender);
+        verificationCodeService = new VerificationCodeServiceImpl(redisTemplate, mailSender);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
                 .thenAnswer(inv -> {
@@ -111,7 +112,7 @@ class VerificationCodeServiceTest {
     @Test
     void shouldInvalidateCodeAfterFiveFailedAttempts() {
         verificationCodeService.sendCode("brute@mos.local");
-        String codeKey = VerificationCodeService.CODE_KEY_PREFIX + "brute@mos.local";
+        String codeKey = VerificationCodeServiceImpl.CODE_KEY_PREFIX + "brute@mos.local";
         String realCode = store.get(codeKey);
         String wrongCode = "000000".equals(realCode) ? "111111" : "000000";
 

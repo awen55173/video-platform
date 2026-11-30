@@ -4,3 +4,4 @@
 - **提交前安全检查**：执行 `git status` 与待提交文件检查，确认不包含 `deploy/.env`、`*.log`、`target/` 或任何明文密钥/敏感配置。
 - **Commit 规范**：使用清晰的语义化提交信息（如 `feat(user): ...`、`fix(danmaku): ...`、`chore(step-01): ...`、`docs(plan): ...`）。
 - **远程仓库安全边界**：默认仅在本地提交（`git commit`）和打标签（`git tag`）；涉及向远程仓库推送（`git push`）时，仅在用户明确指令时执行。
+- **Service 层分包规范**：各业务域的 `service/` 目录存放服务接口，所有实现类统一放入 `service/impl/` 子目录中。

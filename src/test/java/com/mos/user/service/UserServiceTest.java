@@ -16,6 +16,7 @@ import com.mos.user.model.vo.AuthVO;
 import com.mos.user.model.vo.UserProfileVO;
 import com.mos.user.repository.UserMapper;
 import com.mos.user.repository.UserStatsMapper;
+import com.mos.user.service.impl.UserServiceImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,7 +72,7 @@ class UserServiceTest {
     void setUp() {
         passwordHasher = new PasswordHasher(10_000);
         idGenerator = new IdGenerator(1, 1);
-        userService = new UserService(
+        userService = new UserServiceImpl(
                 userMapper,
                 userStatsMapper,
                 userPersistenceService,

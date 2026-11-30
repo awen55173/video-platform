@@ -1,18 +1,26 @@
 package com.mos.config;
 
+import com.mos.security.AuthInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Web MVC 基础配置（本地及可配置跨域策略）
+ * Web MVC 基础配置（CORS 跨域策略与认证拦截器白名单）
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
 
+    private final AuthInterceptor authInterceptor;
+
     @Value("${mos.cors.allowed-origin-patterns:http://localhost:*,http://127.0.0.1:*}")
     private String[] allowedOriginPatterns;
+
+    public WebConfig(AuthInterceptor authInterceptor) {
+        this.authInterceptor = authInterceptor;
+    }
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
@@ -23,5 +31,27 @@ public class WebConfig implements WebMvcConfigurer {
                 .exposedHeaders("Authorization", "Content-Disposition")
                 .allowCredentials(true)
                 .maxAge(3600);
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(authInterceptor)
+                .addPathPatterns("/**")
+                .excludePathPatterns(
+                        "/health",
+                        "/error",
+                        "/user/sendVerificationCode",
+                        "/user/register",
+                        "/user/loginPassword",
+                        "/user/loginCode",
+                        "/user/info",
+                        "/category/**",
+                        "/video/list",
+                        "/video/detail/**",
+                        "/comment/list",
+                        "/search/**",
+                        "/danmaku/window/**",
+                        "/media/**"
+                );
     }
 }

@@ -39,3 +39,8 @@ mybatis-plus:
       logic-delete-field: isDelete
       logic-delete-value: 1
       logic-not-delete-value: 0
+
+mos:
+  snowflake:
+    worker-id: ${MOS_SNOWFLAKE_WORKER_ID:1}
+    datacenter-id: ${MOS_SNOWFLAKE_DATACENTER_ID:1}

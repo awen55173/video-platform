@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
@@ -72,6 +74,22 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message", not(containsString("internal-secret-stack"))));
     }
 
+    @Test
+    void shouldHandleMethodNotSupportedException() throws Exception {
+        mockMvc.perform(post("/test/business"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()))
+                .andExpect(jsonPath("$.message", containsString("POST")));
+    }
+
+    @Test
+    void shouldHandleNoResourceFoundException() throws Exception {
+        mockMvc.perform(get("/test/not-found"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.NOT_FOUND_ERROR.getCode()))
+                .andExpect(jsonPath("$.message").value(ErrorCode.NOT_FOUND_ERROR.getMessage()));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class TestController {
@@ -95,6 +113,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/unexpected")
         public BaseResponse<Void> unexpected() {
             throw new IllegalStateException("internal-secret-stack");
+        }
+
+        @GetMapping("/not-found")
+        public BaseResponse<Void> notFound() throws NoResourceFoundException {
+            throw new NoResourceFoundException(HttpMethod.GET, "/test/missing");
         }
     }
 

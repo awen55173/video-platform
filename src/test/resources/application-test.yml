@@ -10,3 +10,8 @@ spring:
   data:
     redis:
       password: test-only-placeholder
+
+mos:
+  jwt:
+    secret-base64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+    ttl-seconds: 3600

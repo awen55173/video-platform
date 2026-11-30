@@ -1,12 +1,14 @@
 spring:
   autoconfigure:
     exclude:
-      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
       - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
   flyway:
     enabled: false
   datasource:
-    password: test-only-placeholder
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:mostest;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
   data:
     redis:
       password: test-only-placeholder

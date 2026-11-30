@@ -1,0 +1,134 @@
+package com.mos.user.service;
+
+import com.mos.common.BusinessException;
+import com.mos.common.ErrorCode;
+import com.mos.infra.MailSender;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class VerificationCodeServiceTest {
+
+    @Mock
+    private StringRedisTemplate redisTemplate;
+
+    @Mock
+    private ValueOperations<String, String> valueOperations;
+
+    @Mock
+    private MailSender mailSender;
+
+    private VerificationCodeService verificationCodeService;
+    private Map<String, String> store;
+
+    @BeforeEach
+    void setUp() {
+        store = new HashMap<>();
+        verificationCodeService = new VerificationCodeService(redisTemplate, mailSender);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                .thenAnswer(inv -> {
+                    String key = inv.getArgument(0);
+                    String val = inv.getArgument(1);
+                    if (store.containsKey(key)) {
+                        return false;
+                    }
+                    store.put(key, val);
+                    return true;
+                });
+        lenient().when(valueOperations.increment(anyString()))
+                .thenAnswer(inv -> {
+                    String key = inv.getArgument(0);
+                    long next = Long.parseLong(store.getOrDefault(key, "0")) + 1L;
+                    store.put(key, String.valueOf(next));
+                    return next;
+                });
+        lenient().doAnswer(inv -> {
+            store.put(inv.getArgument(0), inv.getArgument(1));
+            return null;
+        }).when(valueOperations).set(anyString(), anyString(), any(Duration.class));
+        lenient().when(valueOperations.get(anyString()))
+                .thenAnswer(inv -> store.get(inv.<String>getArgument(0)));
+        lenient().when(redisTemplate.delete(anyString()))
+                .thenAnswer(inv -> store.remove(inv.<String>getArgument(0)) != null);
+    }
+
+    @Test
+    void shouldSendAndConsumeCodeOnce() {
+        verificationCodeService.sendCode("Test@Mos.Local");
+
+        ArgumentCaptor<String> codeCaptor = ArgumentCaptor.forClass(String.class);
+        verify(mailSender).sendVerificationCode(anyString(), codeCaptor.capture(), any(Long.class));
+        String code = codeCaptor.getValue();
+        assertTrue(code.matches("\\d{6}"));
+
+        verificationCodeService.verifyAndConsume("test@mos.local", code);
+        assertThrows(BusinessException.class,
+                () -> verificationCodeService.verifyAndConsume("test@mos.local", code));
+    }
+
+    @Test
+    void shouldRejectRepeatSendWithinCooldown() {
+        verificationCodeService.sendCode("user@mos.local");
+        BusinessException ex = assertThrows(
+                BusinessException.class,
+                () -> verificationCodeService.sendCode("user@mos.local")
+        );
+        assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), ex.getCode());
+    }
+
+    @Test
+    void shouldRejectWhenDailyLimitExceeded() {
+        when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        when(valueOperations.increment(anyString())).thenReturn(21L);
+
+        BusinessException ex = assertThrows(
+                BusinessException.class,
+                () -> verificationCodeService.sendCode("limit@mos.local")
+        );
+        assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), ex.getCode());
+    }
+
+    @Test
+    void shouldInvalidateCodeAfterFiveFailedAttempts() {
+        verificationCodeService.sendCode("brute@mos.local");
+        String codeKey = VerificationCodeService.CODE_KEY_PREFIX + "brute@mos.local";
+        String realCode = store.get(codeKey);
+        String wrongCode = "000000".equals(realCode) ? "111111" : "000000";
+
+        for (int i = 1; i <= 4; i++) {
+            BusinessException ex = assertThrows(
+                    BusinessException.class,
+                    () -> verificationCodeService.verifyAndConsume("brute@mos.local", wrongCode)
+            );
+            assertEquals("验证码错误", ex.getMessage());
+        }
+
+        BusinessException fifth = assertThrows(
+                BusinessException.class,
+                () -> verificationCodeService.verifyAndConsume("brute@mos.local", wrongCode)
+        );
+        assertEquals("验证码错误次数过多，请重新获取", fifth.getMessage());
+        assertThrows(BusinessException.class,
+                () -> verificationCodeService.verifyAndConsume("brute@mos.local", realCode));
+    }
+}

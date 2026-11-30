@@ -46,4 +46,5 @@ mos:
     datacenter-id: ${MOS_SNOWFLAKE_DATACENTER_ID:1}
   jwt:
     secret-base64: ${JWT_SECRET_BASE64}
+    # 失效时间，单位秒，默认7天
     ttl-seconds: ${MOS_JWT_TTL_SECONDS:604800}

@@ -1,0 +1,212 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mos-mysql
+    restart: unless-stopped
+    mem_limit: 1g
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    environment:
+      TZ: UTC
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-mos}
+      MOS_DB_USER: ${MOS_DB_USER:-mos}
+      MOS_DB_PASSWORD: ${MOS_DB_PASSWORD:?MOS_DB_PASSWORD is required}
+      CANAL_DB_USER: ${CANAL_DB_USER:-canal}
+      CANAL_DB_PASSWORD: ${CANAL_DB_PASSWORD:?CANAL_DB_PASSWORD is required}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --server-id=1
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - mos-net
+
+  redis:
+    image: redis:7
+    container_name: mos-redis
+    restart: unless-stopped
+    mem_limit: 384m
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks:
+      - mos-net
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: mos-minio
+    restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-mosadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks:
+      - mos-net
+
+  elasticsearch:
+    build:
+      context: .
+      dockerfile: Dockerfile.elasticsearch
+    image: mos-elasticsearch:8.19.5-ik
+    container_name: mos-elasticsearch
+    restart: unless-stopped
+    mem_limit: 1g
+    ports:
+      - "${ES_PORT:-9200}:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    networks:
+      - mos-net
+
+  rmqnamesrv:
+    image: apache/rocketmq:5.3.1
+    container_name: mos-rmqnamesrv
+    restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "${ROCKETMQ_NAMESRV_PORT:-9876}:9876"
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+    command: sh mqnamesrv
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9876'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - mos-net
+
+  rocketmq-init:
+    image: apache/rocketmq:5.3.1
+    container_name: mos-rocketmq-init
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["mkdir -p /store/config /logs && chown -R rocketmq:rocketmq /store /logs"]
+    volumes:
+      - rmq_broker_store:/store
+      - rmq_broker_logs:/logs
+    networks:
+      - mos-net
+
+  rmqbroker:
+    image: apache/rocketmq:5.3.1
+    container_name: mos-rmqbroker
+    restart: unless-stopped
+    mem_limit: 768m
+    depends_on:
+      rmqnamesrv:
+        condition: service_healthy
+      rocketmq-init:
+        condition: service_completed_successfully
+    ports:
+      - "${ROCKETMQ_BROKER_PORT:-10911}:10911"
+      - "10909:10909"
+      - "10912:10912"
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+    command: sh mqbroker -n rmqnamesrv:9876 -c /home/rocketmq/rocketmq-5.3.1/conf/broker.conf
+    volumes:
+      - ./rocketmq/broker.conf:/home/rocketmq/rocketmq-5.3.1/conf/broker.conf:ro
+      - rmq_broker_store:/home/rocketmq/store
+      - rmq_broker_logs:/home/rocketmq/logs
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/10911'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - mos-net
+
+  canal:
+    image: canal/canal-server:v1.1.7
+    container_name: mos-canal
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${CANAL_PORT:-11111}:11111"
+    environment:
+      canal.destinations: example
+      canal.instance.master.address: mysql:3306
+      canal.instance.dbUsername: ${CANAL_DB_USER:-canal}
+      canal.instance.dbPassword: ${CANAL_DB_PASSWORD:?CANAL_DB_PASSWORD is required}
+      canal.instance.connectionCharset: UTF-8
+      canal.instance.tsdb.enable: "false"
+      canal.instance.gtidon: "false"
+      canal.instance.filter.regex: ${MYSQL_DATABASE:-mos}\..*
+      canal.instance.mysql.slaveId: "1234"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/11111'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks:
+      - mos-net
+
+networks:
+  mos-net:
+    name: mos-net
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  minio_data:
+  es_data:
+  rmq_broker_store:
+  rmq_broker_logs:

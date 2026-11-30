@@ -1,3 +1,9 @@
+spring:
+  flyway:
+    locations:
+      - classpath:db/migration
+      - classpath:db/seed-local
+
 logging:
   level:
     root: info

@@ -25,3 +25,12 @@ server:
   port: ${SERVER_PORT:8101}
   servlet:
     context-path: /api
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      logic-delete-field: isDelete
+      logic-delete-value: 1
+      logic-not-delete-value: 0

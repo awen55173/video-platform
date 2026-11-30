@@ -2,3 +2,7 @@ logging:
   level:
     root: info
     com.mos: debug
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl

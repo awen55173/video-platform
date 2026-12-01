@@ -17,4 +17,10 @@ public interface UserStatsMapper extends BaseMapper<UserStats> {
      */
     @Update("UPDATE user_stats SET coin_count = coin_count - #{amount} WHERE user_id = #{userId} AND coin_count >= #{amount} AND is_delete = 0")
     int deductCoinCount(@Param("userId") Long userId, @Param("amount") int amount);
+
+    /**
+     * 原子增加用户硬币余额
+     */
+    @Update("UPDATE user_stats SET coin_count = coin_count + #{amount} WHERE user_id = #{userId} AND is_delete = 0")
+    int incrementCoinCount(@Param("userId") Long userId, @Param("amount") int amount);
 }

@@ -4,9 +4,11 @@ import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.interaction.model.dto.CancelVideoActionRequest;
 import com.mos.interaction.model.dto.VideoActionRequest;
+import com.mos.interaction.model.vo.TripleActionVO;
 import com.mos.interaction.service.CoinService;
 import com.mos.interaction.service.FavoriteService;
 import com.mos.interaction.service.LikeService;
+import com.mos.interaction.service.TripleActionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,11 +37,15 @@ class InteractionControllerTest {
     @Mock
     private FavoriteService favoriteService;
 
+    @Mock
+    private TripleActionService tripleActionService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new InteractionController(likeService, coinService, favoriteService))
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                        new InteractionController(likeService, coinService, favoriteService, tripleActionService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -123,6 +129,41 @@ class InteractionControllerTest {
         mockMvc.perform(post("/video/coin")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"videoId\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
+    }
+
+    @Test
+    void shouldHandleTripleActionAndValidatePayload() throws Exception {
+        VideoActionRequest tripleReq = new VideoActionRequest();
+        tripleReq.setVideoId(200001L);
+        tripleReq.setUserId(100001L);
+        TripleActionVO vo = TripleActionVO.builder()
+                .videoId(200001L)
+                .liked(true)
+                .coined(true)
+                .favorited(true)
+                .likeId(900001L)
+                .favoriteId(910001L)
+                .message("一键三连成功")
+                .build();
+        when(tripleActionService.tripleAction(eq(tripleReq))).thenReturn(vo);
+
+        mockMvc.perform(post("/video/triple/action")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"videoId\":200001,\"userId\":100001}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.liked").value(true))
+                .andExpect(jsonPath("$.data.coined").value(true))
+                .andExpect(jsonPath("$.data.favorited").value(true))
+                .andExpect(jsonPath("$.data.message").value("一键三连成功"));
+
+        verify(tripleActionService).tripleAction(tripleReq);
+
+        mockMvc.perform(post("/video/triple/action")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"videoId\":-1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
     }

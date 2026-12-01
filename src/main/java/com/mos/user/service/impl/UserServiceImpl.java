@@ -176,8 +176,7 @@ public class UserServiceImpl implements UserService {
 
     private User findByEmail(String email) {
         return userMapper.selectOne(new LambdaQueryWrapper<User>()
-                .eq(User::getEmail, email)
-                .last("LIMIT 1"));
+                .eq(User::getEmail, email));
     }
 
     private User findByAccount(String account) {
@@ -185,8 +184,7 @@ public class UserServiceImpl implements UserService {
             return findByEmail(account);
         }
         return userMapper.selectOne(new LambdaQueryWrapper<User>()
-                .eq(User::getPhone, account)
-                .last("LIMIT 1"));
+                .eq(User::getPhone, account));
     }
 
     private void checkLoginRateLimit(String failKey) {

@@ -14,12 +14,14 @@ VALUES
 
 INSERT IGNORE INTO `video` (`video_id`, `user_id`, `category_id`, `title`, `cover_url`, `file_url`, `type`, `duration`, `tags`, `description`, `status`)
 VALUES
-    (200001, 100001, 7, 'Mos 架构演进：从零搭建视频社区后端', '', '/media/demo/mos-arch.mp4', 0, 360.0, '["Java","SpringBoot","架构"]', '第 03 步本地示例视频 1', 1),
-    (200002, 100001, 6, '为什么用唯一索引兜底并发点赞', '', '/media/demo/unique-index.mp4', 0, 240.0, '["MySQL","并发","后端"]', '第 03 步本地示例视频 2', 1),
-    (200003, 100001, 5, 'Netty 实时弹幕网关设计与压测', '', '/media/demo/danmaku-netty.mp4', 0, 480.0, '["Netty","WebSocket","弹幕"]', '第 03 步本地示例视频 3', 1);
+    (200001, 100001, 7, 'Mos 架构演进：从零搭建视频社区后端', '', '/media/demo/mos-arch.mp4', 0, 360.0, '["Java","SpringBoot","架构"]', '第 03 步本地示例视频 1', 2),
+    (200002, 100001, 6, '为什么用唯一索引兜底并发点赞', '', '/media/demo/unique-index.mp4', 0, 240.0, '["MySQL","并发","后端"]', '第 03 步本地示例视频 2', 2),
+    (200003, 100001, 5, 'Netty 实时弹幕网关设计与压测', '', '/media/demo/danmaku-netty.mp4', 0, 480.0, '["Netty","WebSocket","弹幕"]', '第 03 步本地示例视频 3', 2);
 
 INSERT IGNORE INTO `video_stats` (`video_id`, `view_count`, `like_count`, `coin_count`, `favorite_count`, `comment_count`, `bullet_count`, `bullet_revision`)
 VALUES
     (200001, 100, 12, 4, 8, 2, 5, 1),
     (200002, 56, 6, 2, 3, 1, 0, 0),
     (200003, 210, 30, 10, 15, 4, 18, 3);
+
+UPDATE `video` SET `status` = 2 WHERE `video_id` IN (200001, 200002, 200003) AND `status` = 1;

@@ -34,6 +34,9 @@ public final class RedisConstants {
     public static final String FAVORITE_RATE_LIMIT_KEY_PREFIX = "mos:rate:favorite:";
     public static final Duration FAVORITE_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
     public static final Duration FAVORITE_RATE_LIMIT_TTL = Duration.ofSeconds(80);
+    public static final String COIN_RATE_LIMIT_KEY_PREFIX = "mos:rate:coin:";
+    public static final Duration COIN_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
+    public static final Duration COIN_RATE_LIMIT_TTL = Duration.ofSeconds(80);
 
     private RedisConstants() {
     }

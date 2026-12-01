@@ -4,6 +4,7 @@ import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.interaction.model.dto.CancelVideoActionRequest;
 import com.mos.interaction.model.dto.VideoActionRequest;
+import com.mos.interaction.service.CoinService;
 import com.mos.interaction.service.FavoriteService;
 import com.mos.interaction.service.LikeService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,13 +30,16 @@ class InteractionControllerTest {
     private LikeService likeService;
 
     @Mock
+    private CoinService coinService;
+
+    @Mock
     private FavoriteService favoriteService;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new InteractionController(likeService, favoriteService))
+        mockMvc = MockMvcBuilders.standaloneSetup(new InteractionController(likeService, coinService, favoriteService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -98,6 +102,29 @@ class InteractionControllerTest {
 
         verify(favoriteService).favoriteVideo(favoriteReq);
         verify(favoriteService).cancelFavoriteVideo(cancelReq);
+    }
+
+    @Test
+    void shouldHandleCoinRequestAndValidatePayload() throws Exception {
+        VideoActionRequest coinReq = new VideoActionRequest();
+        coinReq.setVideoId(200001L);
+        coinReq.setUserId(100001L);
+        when(coinService.coinVideo(eq(coinReq))).thenReturn(true);
+
+        mockMvc.perform(post("/video/coin")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"videoId\":200001,\"userId\":100001}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(true));
+
+        verify(coinService).coinVideo(coinReq);
+
+        mockMvc.perform(post("/video/coin")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"videoId\":0}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
     }
 
     @Test

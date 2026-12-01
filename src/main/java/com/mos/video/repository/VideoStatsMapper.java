@@ -35,4 +35,10 @@ public interface VideoStatsMapper extends BaseMapper<VideoStats> {
      */
     @Update("UPDATE video_stats SET favorite_count = favorite_count - 1 WHERE video_id = #{videoId} AND favorite_count > 0 AND is_delete = 0")
     int decrementFavoriteCount(@Param("videoId") Long videoId);
+
+    /**
+     * 原子递增视频投币数
+     */
+    @Update("UPDATE video_stats SET coin_count = coin_count + #{amount} WHERE video_id = #{videoId} AND is_delete = 0")
+    int incrementCoinCount(@Param("videoId") Long videoId, @Param("amount") int amount);
 }

@@ -59,3 +59,4 @@ mos:
   rate-limit:
     like-per-minute: ${MOS_RATE_LIMIT_LIKE_PER_MINUTE:10}
     favorite-per-minute: ${MOS_RATE_LIMIT_FAVORITE_PER_MINUTE:10}
+    coin-per-minute: ${MOS_RATE_LIMIT_COIN_PER_MINUTE:10}

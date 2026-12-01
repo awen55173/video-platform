@@ -62,3 +62,4 @@ mos:
     coin-per-minute: ${MOS_RATE_LIMIT_COIN_PER_MINUTE:10}
     triple-per-minute: ${MOS_RATE_LIMIT_TRIPLE_PER_MINUTE:10}
     comment-per-minute: ${MOS_RATE_LIMIT_COMMENT_PER_MINUTE:10}
+    follow-per-minute: ${MOS_RATE_LIMIT_FOLLOW_PER_MINUTE:10}

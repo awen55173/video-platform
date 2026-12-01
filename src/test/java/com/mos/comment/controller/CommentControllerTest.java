@@ -96,6 +96,17 @@ class CommentControllerTest {
         verify(commentService).createComment(createReq);
         verify(commentService).deleteComment(deleteReq);
         verify(commentService).listComments(200001L, 1, 20);
+
+        when(commentService.listReplies(200001L, 800001L, 2, 10)).thenReturn(page);
+        mockMvc.perform(get("/video/comment/replies")
+                        .param("videoId", "200001")
+                        .param("rootId", "800001")
+                        .param("current", "2")
+                        .param("pageSize", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].content").value("好视频支持"));
+        verify(commentService).listReplies(200001L, 800001L, 2, 10);
     }
 
     @Test

@@ -54,4 +54,16 @@ public class CommentController {
             @RequestParam(defaultValue = "20") Integer pageSize) {
         return ResultUtils.success(commentService.listComments(videoId, current, pageSize));
     }
+
+    /**
+     * 展开某条顶层评论下的全部回复（分页）
+     */
+    @GetMapping("/comment/replies")
+    public BaseResponse<PageResult<CommentVO>> listReplies(
+            @RequestParam Long videoId,
+            @RequestParam Long rootId,
+            @RequestParam(defaultValue = "1") Integer current,
+            @RequestParam(defaultValue = "20") Integer pageSize) {
+        return ResultUtils.success(commentService.listReplies(videoId, rootId, current, pageSize));
+    }
 }

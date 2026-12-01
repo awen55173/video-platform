@@ -24,4 +24,9 @@ public interface CommentService {
      * 分页查询视频评论（顶层评论分页 + 批量查询预览回复，避免 N+1）
      */
     PageResult<CommentVO> listComments(Long videoId, Integer current, Integer pageSize);
+
+    /**
+     * 分页查询指定顶层评论下的楼中楼回复
+     */
+    PageResult<CommentVO> listReplies(Long videoId, Long rootId, Integer current, Integer pageSize);
 }

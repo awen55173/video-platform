@@ -229,6 +229,46 @@ class CommentServiceTest {
         assertEquals(3, userIdsCaptor.getValue().size());
     }
 
+    @Test
+    void listRepliesValidatesRootCommentAndBatchesUsers() {
+        Comment root = buildComment(800001L, 200001L, 100001L, 0L, 0L, 0L, "顶层");
+        when(commentMapper.selectById(800001L)).thenReturn(root);
+
+        Comment r1 = buildComment(800011L, 200001L, 100002L, 800001L, 800001L, 100001L, "回复1");
+        Comment r2 = buildComment(800012L, 200001L, 100003L, 800011L, 800001L, 100002L, "回复2");
+        Page<Comment> replyPage = new Page<>(1, 2, 4);
+        replyPage.setRecords(List.of(r1, r2));
+        when(commentMapper.selectPage(ArgumentMatchers.<Page<Comment>>any(), ArgumentMatchers.<Wrapper<Comment>>any()))
+                .thenReturn(replyPage);
+        when(userMapper.selectByIds(any())).thenReturn(List.of(
+                buildUser(100001L, "用户1"),
+                buildUser(100002L, "用户2"),
+                buildUser(100003L, "用户3")
+        ));
+
+        PageResult<CommentVO> result = commentService.listReplies(200001L, 800001L, 1, 2);
+        assertEquals(4L, result.getTotal());
+        assertEquals(2, result.getRecords().size());
+        assertEquals("用户2", result.getRecords().get(1).getReplyToNickname());
+        verify(userMapper, times(1)).selectByIds(any());
+
+        when(commentMapper.selectById(800099L)).thenReturn(null);
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> commentService.listReplies(200001L, 800099L, 1, 20)).getCode());
+
+        Comment otherVideoRoot = buildComment(800002L, 200002L, 100001L, 0L, 0L, 0L, "他视频顶层");
+        when(commentMapper.selectById(800002L)).thenReturn(otherVideoRoot);
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> commentService.listReplies(200001L, 800002L, 1, 20)).getCode());
+
+        when(commentMapper.selectById(800011L)).thenReturn(r1);
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> commentService.listReplies(200001L, 800011L, 1, 20)).getCode());
+    }
+
     private CancelVideoActionRequest cancelRequest(Long id, Long videoId) {
         CancelVideoActionRequest req = new CancelVideoActionRequest();
         req.setId(id);

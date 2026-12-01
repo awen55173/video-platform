@@ -167,11 +167,8 @@ public class CommentServiceImpl implements CommentService {
     @Override
     public PageResult<CommentVO> listComments(Long videoId, Integer rawCurrent, Integer rawPageSize) {
         ThrowUtils.throwIf(videoId == null || videoId <= 0, ErrorCode.PARAMS_ERROR, "视频ID不合法");
-        int current = rawCurrent == null ? DEFAULT_PAGE_CURRENT : rawCurrent;
-        int pageSize = rawPageSize == null ? DEFAULT_PAGE_SIZE : rawPageSize;
-        ThrowUtils.throwIf(current < 1, ErrorCode.PARAMS_ERROR, "页码必须大于等于 1");
-        ThrowUtils.throwIf(pageSize < 1 || pageSize > MAX_PAGE_SIZE,
-                ErrorCode.PARAMS_ERROR, "每页条数必须在 1 到 " + MAX_PAGE_SIZE + " 之间");
+        int current = resolvePageCurrent(rawCurrent);
+        int pageSize = resolvePageSize(rawPageSize);
 
         videoLookup.requirePublished(videoId);
 
@@ -206,26 +203,17 @@ public class CommentServiceImpl implements CommentService {
 
         Set<Long> userIds = new LinkedHashSet<>();
         for (Comment root : roots) {
-            if (root.getUserId() != null && root.getUserId() > 0) {
-                userIds.add(root.getUserId());
-            }
+            addValidUserId(userIds, root.getUserId());
             List<Comment> children = repliesByRoot.getOrDefault(root.getCommentId(), List.of());
             int limit = Math.min(children.size(), PREVIEW_REPLY_LIMIT);
             for (int i = 0; i < limit; i++) {
                 Comment reply = children.get(i);
-                if (reply.getUserId() != null && reply.getUserId() > 0) {
-                    userIds.add(reply.getUserId());
-                }
-                if (reply.getReplyToUserId() != null && reply.getReplyToUserId() > 0) {
-                    userIds.add(reply.getReplyToUserId());
-                }
+                addValidUserId(userIds, reply.getUserId());
+                addValidUserId(userIds, reply.getReplyToUserId());
             }
         }
 
-        Map<Long, User> userMap = userIds.isEmpty()
-                ? Collections.emptyMap()
-                : userMapper.selectByIds(userIds).stream()
-                        .collect(Collectors.toMap(User::getUserId, Function.identity(), (a, b) -> a));
+        Map<Long, User> userMap = loadUserMap(userIds);
 
         List<CommentVO> records = new ArrayList<>(roots.size());
         for (Comment root : roots) {
@@ -249,5 +237,89 @@ public class CommentServiceImpl implements CommentService {
                 .total(rootPage.getTotal())
                 .records(records)
                 .build();
+    }
+
+    @Override
+    public PageResult<CommentVO> listReplies(Long videoId, Long rootId, Integer rawCurrent, Integer rawPageSize) {
+        ThrowUtils.throwIf(videoId == null || videoId <= 0, ErrorCode.PARAMS_ERROR, "视频ID不合法");
+        ThrowUtils.throwIf(rootId == null || rootId <= 0, ErrorCode.PARAMS_ERROR, "顶层评论ID不合法");
+        int current = resolvePageCurrent(rawCurrent);
+        int pageSize = resolvePageSize(rawPageSize);
+
+        videoLookup.requirePublished(videoId);
+
+        Comment root = commentMapper.selectById(rootId);
+        ThrowUtils.throwIf(root == null, ErrorCode.NOT_FOUND_ERROR, "顶层评论不存在");
+        ThrowUtils.throwIf(!Objects.equals(root.getVideoId(), videoId), ErrorCode.PARAMS_ERROR, "评论与视频不匹配");
+        ThrowUtils.throwIf(root.getRootId() != null && root.getRootId() != 0L,
+                ErrorCode.PARAMS_ERROR, "目标评论不是顶层评论");
+
+        Page<Comment> replyPage = commentMapper.selectPage(
+                new Page<>(current, pageSize),
+                new LambdaQueryWrapper<Comment>()
+                        .eq(Comment::getVideoId, videoId)
+                        .eq(Comment::getRootId, rootId)
+                        .orderByAsc(Comment::getCreateTime)
+                        .orderByAsc(Comment::getCommentId));
+
+        List<Comment> replies = replyPage.getRecords();
+        if (replies == null || replies.isEmpty()) {
+            return PageResult.<CommentVO>builder()
+                    .current(current)
+                    .pageSize(pageSize)
+                    .total(replyPage.getTotal())
+                    .records(List.of())
+                    .build();
+        }
+
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (Comment reply : replies) {
+            addValidUserId(userIds, reply.getUserId());
+            addValidUserId(userIds, reply.getReplyToUserId());
+        }
+        Map<Long, User> userMap = loadUserMap(userIds);
+
+        List<CommentVO> records = replies.stream()
+                .map(reply -> CommentVO.from(
+                        reply,
+                        userMap.get(reply.getUserId()),
+                        userMap.get(reply.getReplyToUserId()),
+                        0,
+                        List.of()))
+                .toList();
+
+        return PageResult.<CommentVO>builder()
+                .current(current)
+                .pageSize(pageSize)
+                .total(replyPage.getTotal())
+                .records(records)
+                .build();
+    }
+
+    private int resolvePageCurrent(Integer rawCurrent) {
+        int current = rawCurrent == null ? DEFAULT_PAGE_CURRENT : rawCurrent;
+        ThrowUtils.throwIf(current < 1, ErrorCode.PARAMS_ERROR, "页码必须大于等于 1");
+        return current;
+    }
+
+    private int resolvePageSize(Integer rawPageSize) {
+        int pageSize = rawPageSize == null ? DEFAULT_PAGE_SIZE : rawPageSize;
+        ThrowUtils.throwIf(pageSize < 1 || pageSize > MAX_PAGE_SIZE,
+                ErrorCode.PARAMS_ERROR, "每页条数必须在 1 到 " + MAX_PAGE_SIZE + " 之间");
+        return pageSize;
+    }
+
+    private void addValidUserId(Set<Long> userIds, Long userId) {
+        if (userId != null && userId > 0) {
+            userIds.add(userId);
+        }
+    }
+
+    private Map<Long, User> loadUserMap(Set<Long> userIds) {
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return userMapper.selectByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getUserId, Function.identity(), (a, b) -> a));
     }
 }

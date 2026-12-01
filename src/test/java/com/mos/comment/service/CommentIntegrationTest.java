@@ -146,6 +146,19 @@ class CommentIntegrationTest {
         assertEquals(4, loadedRoot.getReplyCount());
         assertEquals(3, loadedRoot.getReplies().size());
 
+        // 分页展开更多回复：共 4 条回复，第 1 页 2 条，第 2 页 2 条，按时间升序
+        PageResult<CommentVO> repliesPage1 = commentService.listReplies(200001L, root.getCommentId(), 1, 2);
+        assertEquals(4L, repliesPage1.getTotal());
+        assertEquals(2, repliesPage1.getRecords().size());
+        assertEquals("回复1", repliesPage1.getRecords().get(0).getContent());
+        assertEquals("楼中楼回复2", repliesPage1.getRecords().get(1).getContent());
+
+        PageResult<CommentVO> repliesPage2 = commentService.listReplies(200001L, root.getCommentId(), 2, 2);
+        assertEquals(4L, repliesPage2.getTotal());
+        assertEquals(2, repliesPage2.getRecords().size());
+        assertEquals("回复3", repliesPage2.getRecords().get(0).getContent());
+        assertEquals("回复4", repliesPage2.getRecords().get(1).getContent());
+
         // 用户甲尝试删除用户乙的回复 r3：必须拒绝
         bindCurrentUser(100001L);
         CancelVideoActionRequest unauthorizedDelete = new CancelVideoActionRequest();

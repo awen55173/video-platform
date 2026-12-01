@@ -23,6 +23,7 @@
         <mybatis-plus.version>3.5.18</mybatis-plus.version>
         <jjwt.version>0.12.7</jjwt.version>
         <redisson.version>3.52.0</redisson.version>
+        <minio.version>8.5.17</minio.version>
     </properties>
 
     <dependencies>
@@ -65,6 +66,11 @@
             <groupId>org.redisson</groupId>
             <artifactId>redisson</artifactId>
             <version>${redisson.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>${minio.version}</version>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

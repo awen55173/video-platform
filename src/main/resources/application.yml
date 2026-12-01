@@ -63,3 +63,14 @@ mos:
     triple-per-minute: ${MOS_RATE_LIMIT_TRIPLE_PER_MINUTE:10}
     comment-per-minute: ${MOS_RATE_LIMIT_COMMENT_PER_MINUTE:10}
     follow-per-minute: ${MOS_RATE_LIMIT_FOLLOW_PER_MINUTE:10}
+  minio:
+    enabled: ${MOS_MINIO_ENABLED:true}
+    url: ${MOS_MINIO_URL:http://127.0.0.1:${MINIO_API_PORT:9000}}
+    upload-url: ${MOS_MINIO_UPLOAD_URL:${MOS_MINIO_URL:http://127.0.0.1:${MINIO_API_PORT:9000}}}
+    access-key: ${MINIO_ROOT_USER:mosadmin}
+    secret-key: ${MINIO_ROOT_PASSWORD}
+    bucket: ${MINIO_BUCKET:mos-upload}
+    region: ${MOS_MINIO_REGION:us-east-1}
+    connect-timeout: ${MOS_MINIO_CONNECT_TIMEOUT:10s}
+    write-timeout: ${MOS_MINIO_WRITE_TIMEOUT:60s}
+    read-timeout: ${MOS_MINIO_READ_TIMEOUT:60s}

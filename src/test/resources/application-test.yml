@@ -16,6 +16,14 @@ spring:
 mos:
   redisson:
     enabled: false
+  minio:
+    enabled: false
+    url: http://127.0.0.1:9000
+    upload-url: http://127.0.0.1:9000
+    access-key: test-minio-access
+    secret-key: test-only-placeholder
+    bucket: mos-upload
+    region: us-east-1
   jwt:
     secret-base64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
     ttl-seconds: 3600

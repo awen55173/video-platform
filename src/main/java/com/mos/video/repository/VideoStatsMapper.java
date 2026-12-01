@@ -3,10 +3,24 @@ package com.mos.video.repository;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.mos.video.model.entity.VideoStats;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 
 /**
  * 视频统计表 Mapper
  */
 @Mapper
 public interface VideoStatsMapper extends BaseMapper<VideoStats> {
+
+    /**
+     * 原子递增视频点赞数
+     */
+    @Update("UPDATE video_stats SET like_count = like_count + 1 WHERE video_id = #{videoId} AND is_delete = 0")
+    int incrementLikeCount(@Param("videoId") Long videoId);
+
+    /**
+     * 原子递减视频点赞数（防止计数变为负数）
+     */
+    @Update("UPDATE video_stats SET like_count = like_count - 1 WHERE video_id = #{videoId} AND like_count > 0 AND is_delete = 0")
+    int decrementLikeCount(@Param("videoId") Long videoId);
 }

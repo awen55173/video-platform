@@ -27,6 +27,11 @@ public final class RedisConstants {
     // ===== 通用限流器 =====
     public static final Duration RATE_LIMIT_TTL_BUFFER = Duration.ofSeconds(20);
 
+    // ===== 互动防刷限流 =====
+    public static final String LIKE_RATE_LIMIT_KEY_PREFIX = "mos:rate:like:";
+    public static final Duration LIKE_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
+    public static final Duration LIKE_RATE_LIMIT_TTL = Duration.ofSeconds(80);
+
     private RedisConstants() {
     }
 }

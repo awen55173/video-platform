@@ -56,3 +56,5 @@ mos:
     connection-minimum-idle-size: ${MOS_REDISSON_MIN_IDLE:4}
     retry-attempts: ${MOS_REDISSON_RETRY_ATTEMPTS:3}
     retry-interval: ${MOS_REDISSON_RETRY_INTERVAL:1500ms}
+  rate-limit:
+    like-per-minute: ${MOS_RATE_LIMIT_LIKE_PER_MINUTE:10}

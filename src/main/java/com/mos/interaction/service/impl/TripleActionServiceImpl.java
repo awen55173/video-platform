@@ -22,7 +22,8 @@ import com.mos.video.service.VideoLookup;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.function.IntSupplier;
 import java.util.function.LongFunction;
@@ -31,7 +32,8 @@ import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
 /**
- * 一键三连服务实现：同一事务内幂等补齐点赞、收藏、投币，系统异常整体回滚，硬币不足时保留点赞与收藏并在响应中说明
+ * 一键三连服务实现：事务外限流；事务内幂等补齐点赞、收藏、投币，冲突回查走当前读（FOR UPDATE）规避 REPEATABLE READ 快照读，
+ * 投币采用“先插 coin + Savepoint 回滚”避免余额不足或冲突路径锁热点 user_stats 行
  */
 @Service
 public class TripleActionServiceImpl implements TripleActionService {
@@ -46,6 +48,7 @@ public class TripleActionServiceImpl implements TripleActionService {
     private final VideoLookup videoLookup;
     private final IdGenerator idGenerator;
     private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
     private final long tripleRateLimitMaxRequests;
 
     public TripleActionServiceImpl(
@@ -57,6 +60,7 @@ public class TripleActionServiceImpl implements TripleActionService {
             VideoLookup videoLookup,
             IdGenerator idGenerator,
             RateLimiter rateLimiter,
+            TransactionOperations transactionOperations,
             @Value("${mos.rate-limit.triple-per-minute:10}") long tripleRateLimitMaxRequests) {
         this.videoLikeMapper = videoLikeMapper;
         this.favoriteMapper = favoriteMapper;
@@ -66,11 +70,11 @@ public class TripleActionServiceImpl implements TripleActionService {
         this.videoLookup = videoLookup;
         this.idGenerator = idGenerator;
         this.rateLimiter = rateLimiter;
+        this.transactionOperations = transactionOperations;
         this.tripleRateLimitMaxRequests = tripleRateLimitMaxRequests;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public TripleActionVO tripleAction(VideoActionRequest request) {
         ThrowUtils.throwIf(request == null || request.getVideoId() == null || request.getVideoId() <= 0,
                 ErrorCode.PARAMS_ERROR, "视频ID不合法");
@@ -84,21 +88,24 @@ public class TripleActionServiceImpl implements TripleActionService {
                 tripleRateLimitMaxRequests,
                 "操作过于频繁，请稍后再试"
         );
-        videoLookup.requirePublished(videoId);
 
-        long likeId = ensureLike(userId, videoId);
-        long favoriteId = ensureFavorite(userId, videoId);
-        boolean coined = ensureCoin(userId, videoId);
+        return transactionOperations.execute(txStatus -> {
+            videoLookup.requirePublished(videoId);
 
-        return TripleActionVO.builder()
-                .videoId(videoId)
-                .liked(true)
-                .favorited(true)
-                .coined(coined)
-                .likeId(likeId)
-                .favoriteId(favoriteId)
-                .message(coined ? "一键三连成功" : "硬币余额不足，已完成点赞和收藏")
-                .build();
+            long likeId = ensureLike(userId, videoId);
+            long favoriteId = ensureFavorite(userId, videoId);
+            boolean coined = ensureCoin(txStatus, userId, videoId);
+
+            return TripleActionVO.builder()
+                    .videoId(videoId)
+                    .liked(true)
+                    .favorited(true)
+                    .coined(coined)
+                    .likeId(likeId)
+                    .favoriteId(favoriteId)
+                    .message(coined ? "一键三连成功" : "硬币余额不足，已完成点赞和收藏")
+                    .build();
+        });
     }
 
     private long ensureLike(long userId, long videoId) {
@@ -106,6 +113,7 @@ public class TripleActionServiceImpl implements TripleActionService {
                 () -> videoLikeMapper.selectOne(new LambdaQueryWrapper<VideoLike>()
                         .eq(VideoLike::getUserId, userId)
                         .eq(VideoLike::getVideoId, videoId)),
+                () -> videoLikeMapper.selectByUserAndVideoForUpdate(userId, videoId),
                 id -> {
                     VideoLike like = new VideoLike();
                     like.setLikeId(id);
@@ -125,6 +133,7 @@ public class TripleActionServiceImpl implements TripleActionService {
                 () -> favoriteMapper.selectOne(new LambdaQueryWrapper<Favorite>()
                         .eq(Favorite::getUserId, userId)
                         .eq(Favorite::getVideoId, videoId)),
+                () -> favoriteMapper.selectByUserAndVideoForUpdate(userId, videoId),
                 id -> {
                     Favorite favorite = new Favorite();
                     favorite.setFavoriteId(id);
@@ -140,13 +149,14 @@ public class TripleActionServiceImpl implements TripleActionService {
     }
 
     private <T> long ensureToggleRecord(
-            Supplier<T> finder,
+            Supplier<T> snapshotFinder,
+            Supplier<T> currentReadFinder,
             LongFunction<T> recordFactory,
             ToLongFunction<T> idExtractor,
             ToIntFunction<T> inserter,
             IntSupplier statsIncrementer,
             String actionLabel) {
-        T existing = finder.get();
+        T existing = snapshotFinder.get();
         if (existing != null) {
             return idExtractor.applyAsLong(existing);
         }
@@ -157,7 +167,8 @@ public class TripleActionServiceImpl implements TripleActionService {
             int inserted = inserter.applyAsInt(newRecord);
             ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存" + actionLabel + "记录失败");
         } catch (DuplicateKeyException ex) {
-            T raced = finder.get();
+            // MySQL REPEATABLE READ 下普通 SELECT 仍见旧 ReadView，必须走当前读（FOR UPDATE）读取并发已提交记录
+            T raced = currentReadFinder.get();
             ThrowUtils.throwIf(raced == null, ErrorCode.SYSTEM_ERROR, "查询并发" + actionLabel + "记录失败");
             return idExtractor.applyAsLong(raced);
         }
@@ -167,7 +178,7 @@ public class TripleActionServiceImpl implements TripleActionService {
         return newId;
     }
 
-    private boolean ensureCoin(long userId, long videoId) {
+    private boolean ensureCoin(TransactionStatus txStatus, long userId, long videoId) {
         Coin existing = coinMapper.selectOne(new LambdaQueryWrapper<Coin>()
                 .eq(Coin::getUserId, userId)
                 .eq(Coin::getVideoId, videoId));
@@ -175,24 +186,29 @@ public class TripleActionServiceImpl implements TripleActionService {
             return true;
         }
 
-        int deducted = userStatsMapper.deductCoinCount(userId, COIN_AMOUNT);
-        if (deducted != 1) {
-            return false;
-        }
-
         Coin coin = new Coin();
         coin.setCoinId(idGenerator.nextId());
         coin.setUserId(userId);
         coin.setVideoId(videoId);
         coin.setAmount(COIN_AMOUNT);
+
+        Object savepoint = txStatus.createSavepoint();
         try {
             int inserted = coinMapper.insert(coin);
             ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存投币记录失败");
         } catch (DuplicateKeyException ex) {
-            int refunded = userStatsMapper.incrementCoinCount(userId, COIN_AMOUNT);
-            ThrowUtils.throwIf(refunded != 1, ErrorCode.SYSTEM_ERROR, "退回并发重复投币余额失败");
+            txStatus.rollbackToSavepoint(savepoint);
+            txStatus.releaseSavepoint(savepoint);
             return true;
         }
+
+        int deducted = userStatsMapper.deductCoinCount(userId, COIN_AMOUNT);
+        if (deducted != 1) {
+            txStatus.rollbackToSavepoint(savepoint);
+            txStatus.releaseSavepoint(savepoint);
+            return false;
+        }
+        txStatus.releaseSavepoint(savepoint);
 
         int updated = videoStatsMapper.incrementCoinCount(videoId, COIN_AMOUNT);
         ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频投币统计失败");

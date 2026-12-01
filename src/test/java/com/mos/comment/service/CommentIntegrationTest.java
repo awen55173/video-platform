@@ -174,6 +174,13 @@ class CommentIntegrationTest {
         assertEquals(4L, jdbcTemplate.queryForObject("SELECT comment_count FROM video_stats WHERE video_id = 200001", Long.class));
         assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(),
                 assertThrows(BusinessException.class, () -> commentService.deleteComment(unauthorizedDelete)).getCode());
+
+        // 验证逻辑删除后的回复不计入主评 replyCount 且不进入前 N 条预览（补齐未删回复4）
+        PageResult<CommentVO> afterDeletePage = commentService.listComments(200001L, 1, 20);
+        CommentVO reloadedRoot = afterDeletePage.getRecords().get(0);
+        assertEquals(3, reloadedRoot.getReplyCount());
+        assertEquals(3, reloadedRoot.getReplies().size());
+        assertEquals("回复4", reloadedRoot.getReplies().get(2).getContent());
     }
 
     private CommentVO create(long videoId, Long parentId, String content) {

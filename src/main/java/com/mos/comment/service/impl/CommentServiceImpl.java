@@ -22,10 +22,14 @@ import com.mos.video.service.VideoLookup;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +39,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 视频评论服务实现：两级模型（顶层 root_id=0 + 回复归属 root_id），批量装配回复与用户信息避免 N+1 查询
+ * 视频评论服务实现：两级模型（顶层 root_id=0 + 回复归属 root_id），事务外限流、UTC 写入与窗口函数有界预览回复
  */
 @Service
 public class CommentServiceImpl implements CommentService {
@@ -52,6 +56,8 @@ public class CommentServiceImpl implements CommentService {
     private final VideoLookup videoLookup;
     private final IdGenerator idGenerator;
     private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
+    private final Clock clock;
     private final long commentRateLimitMaxRequests;
 
     public CommentServiceImpl(
@@ -61,6 +67,8 @@ public class CommentServiceImpl implements CommentService {
             VideoLookup videoLookup,
             IdGenerator idGenerator,
             RateLimiter rateLimiter,
+            TransactionOperations transactionOperations,
+            Clock clock,
             @Value("${mos.rate-limit.comment-per-minute:10}") long commentRateLimitMaxRequests) {
         this.commentMapper = commentMapper;
         this.videoStatsMapper = videoStatsMapper;
@@ -68,11 +76,12 @@ public class CommentServiceImpl implements CommentService {
         this.videoLookup = videoLookup;
         this.idGenerator = idGenerator;
         this.rateLimiter = rateLimiter;
+        this.transactionOperations = transactionOperations;
+        this.clock = clock;
         this.commentRateLimitMaxRequests = commentRateLimitMaxRequests;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public CommentVO createComment(CreateCommentRequest request) {
         ThrowUtils.throwIf(request == null || request.getVideoId() == null || request.getVideoId() <= 0,
                 ErrorCode.PARAMS_ERROR, "视频ID不合法");
@@ -81,6 +90,9 @@ public class CommentServiceImpl implements CommentService {
         String trimmedContent = request.getContent().trim();
         ThrowUtils.throwIf(trimmedContent.length() > MAX_CONTENT_LENGTH,
                 ErrorCode.PARAMS_ERROR, "评论内容不能超过 " + MAX_CONTENT_LENGTH + " 字");
+        if (request.getParentId() != null) {
+            ThrowUtils.throwIf(request.getParentId() < 0, ErrorCode.PARAMS_ERROR, "父评论ID不合法");
+        }
 
         long userId = CurrentUser.requireMatchingUser(request.getUserId());
         long videoId = request.getVideoId();
@@ -92,14 +104,14 @@ public class CommentServiceImpl implements CommentService {
                 commentRateLimitMaxRequests,
                 "评论发送过于频繁，请稍后再试"
         );
-        videoLookup.requirePublished(videoId);
 
-        long parentId = 0L;
-        long rootId = 0L;
-        long replyToUserId = 0L;
-        if (request.getParentId() != null) {
-            ThrowUtils.throwIf(request.getParentId() < 0, ErrorCode.PARAMS_ERROR, "父评论ID不合法");
-            if (request.getParentId() > 0) {
+        return transactionOperations.execute(status -> {
+            videoLookup.requirePublished(videoId);
+
+            long parentId = 0L;
+            long rootId = 0L;
+            long replyToUserId = 0L;
+            if (request.getParentId() != null && request.getParentId() > 0) {
                 Comment parent = commentMapper.selectById(request.getParentId());
                 ThrowUtils.throwIf(parent == null, ErrorCode.NOT_FOUND_ERROR, "回复的目标评论不存在");
                 ThrowUtils.throwIf(!Objects.equals(parent.getVideoId(), videoId),
@@ -110,29 +122,29 @@ public class CommentServiceImpl implements CommentService {
                         : parent.getCommentId();
                 replyToUserId = parent.getUserId();
             }
-        }
 
-        Comment comment = new Comment();
-        comment.setCommentId(idGenerator.nextId());
-        comment.setVideoId(videoId);
-        comment.setUserId(userId);
-        comment.setParentId(parentId);
-        comment.setRootId(rootId);
-        comment.setReplyToUserId(replyToUserId);
-        comment.setContent(trimmedContent);
-        comment.setLikeCount(0L);
-        comment.setCreateTime(LocalDateTime.now());
-        comment.setIsDelete(0);
+            Comment comment = new Comment();
+            comment.setCommentId(idGenerator.nextId());
+            comment.setVideoId(videoId);
+            comment.setUserId(userId);
+            comment.setParentId(parentId);
+            comment.setRootId(rootId);
+            comment.setReplyToUserId(replyToUserId);
+            comment.setContent(trimmedContent);
+            comment.setLikeCount(0L);
+            comment.setCreateTime(LocalDateTime.now(clock.withZone(ZoneOffset.UTC)));
+            comment.setIsDelete(0);
 
-        int inserted = commentMapper.insert(comment);
-        ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存评论失败");
+            int inserted = commentMapper.insert(comment);
+            ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存评论失败");
 
-        int updated = videoStatsMapper.incrementCommentCount(videoId);
-        ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频评论统计失败");
+            int updated = videoStatsMapper.incrementCommentCount(videoId);
+            ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频评论统计失败");
 
-        User author = userMapper.selectById(userId);
-        User replyToUser = replyToUserId > 0 ? userMapper.selectById(replyToUserId) : null;
-        return CommentVO.from(comment, author, replyToUser, 0, List.of());
+            User author = userMapper.selectById(userId);
+            User replyToUser = replyToUserId > 0 ? userMapper.selectById(replyToUserId) : null;
+            return CommentVO.from(comment, author, replyToUser, 0, List.of());
+        });
     }
 
     @Override
@@ -191,23 +203,27 @@ public class CommentServiceImpl implements CommentService {
         }
 
         List<Long> rootIds = roots.stream().map(Comment::getCommentId).toList();
-        List<Comment> allReplies = commentMapper.selectList(
-                new LambdaQueryWrapper<Comment>()
-                        .eq(Comment::getVideoId, videoId)
-                        .in(Comment::getRootId, rootIds)
-                        .orderByAsc(Comment::getCreateTime)
-                        .orderByAsc(Comment::getCommentId));
+        List<CommentMapper.ReplyCountRow> countRows = commentMapper.countRepliesByRootIds(videoId, rootIds);
+        Map<Long, Integer> replyCountMap = new HashMap<>(rootIds.size());
+        if (countRows != null) {
+            for (CommentMapper.ReplyCountRow row : countRows) {
+                if (row.getRootId() != null && row.getReplyCount() != null) {
+                    replyCountMap.put(row.getRootId(), row.getReplyCount());
+                }
+            }
+        }
 
-        Map<Long, List<Comment>> repliesByRoot = allReplies.stream()
-                .collect(Collectors.groupingBy(Comment::getRootId));
+        List<Comment> previewReplies = commentMapper.selectPreviewRepliesByRootIds(videoId, rootIds, PREVIEW_REPLY_LIMIT);
+        Map<Long, List<Comment>> repliesByRoot = previewReplies == null
+                ? Collections.emptyMap()
+                : previewReplies.stream().collect(Collectors.groupingBy(Comment::getRootId));
 
         Set<Long> userIds = new LinkedHashSet<>();
         for (Comment root : roots) {
             addValidUserId(userIds, root.getUserId());
-            List<Comment> children = repliesByRoot.getOrDefault(root.getCommentId(), List.of());
-            int limit = Math.min(children.size(), PREVIEW_REPLY_LIMIT);
-            for (int i = 0; i < limit; i++) {
-                Comment reply = children.get(i);
+        }
+        if (previewReplies != null) {
+            for (Comment reply : previewReplies) {
                 addValidUserId(userIds, reply.getUserId());
                 addValidUserId(userIds, reply.getReplyToUserId());
             }
@@ -218,8 +234,8 @@ public class CommentServiceImpl implements CommentService {
         List<CommentVO> records = new ArrayList<>(roots.size());
         for (Comment root : roots) {
             List<Comment> children = repliesByRoot.getOrDefault(root.getCommentId(), List.of());
-            int totalReplies = children.size();
-            List<CommentVO> previewReplies = children.stream()
+            int totalReplies = replyCountMap.getOrDefault(root.getCommentId(), children.size());
+            List<CommentVO> replyVos = children.stream()
                     .limit(PREVIEW_REPLY_LIMIT)
                     .map(reply -> CommentVO.from(
                             reply,
@@ -228,7 +244,7 @@ public class CommentServiceImpl implements CommentService {
                             0,
                             List.of()))
                     .toList();
-            records.add(CommentVO.from(root, userMap.get(root.getUserId()), null, totalReplies, previewReplies));
+            records.add(CommentVO.from(root, userMap.get(root.getUserId()), null, totalReplies, replyVos));
         }
 
         return PageResult.<CommentVO>builder()

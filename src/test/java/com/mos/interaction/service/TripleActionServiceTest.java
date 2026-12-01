@@ -31,7 +31,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -73,6 +78,8 @@ class TripleActionServiceTest {
     @Mock
     private RateLimiter rateLimiter;
 
+    private SavepointRecordingTransactionOperations transactionOperations;
+
     private TripleActionService tripleActionService;
 
     @BeforeAll
@@ -85,9 +92,10 @@ class TripleActionServiceTest {
 
     @BeforeEach
     void setUp() {
+        transactionOperations = new SavepointRecordingTransactionOperations();
         tripleActionService = new TripleActionServiceImpl(
                 videoLikeMapper, favoriteMapper, coinMapper, videoStatsMapper, userStatsMapper,
-                videoLookup, new IdGenerator(1, 1), rateLimiter, 10L);
+                videoLookup, new IdGenerator(1, 1), rateLimiter, transactionOperations, 10L);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 100001L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -166,6 +174,7 @@ class TripleActionServiceTest {
         when(favoriteMapper.insert(any(Favorite.class))).thenReturn(1);
         when(videoStatsMapper.incrementLikeCount(200001L)).thenReturn(1);
         when(videoStatsMapper.incrementFavoriteCount(200001L)).thenReturn(1);
+        when(coinMapper.insert(any(Coin.class))).thenReturn(1);
         when(userStatsMapper.deductCoinCount(100001L, 1)).thenReturn(0);
 
         TripleActionVO vo = tripleActionService.tripleAction(actionRequest(200001L, null));
@@ -174,12 +183,48 @@ class TripleActionServiceTest {
         assertTrue(vo.isFavorited());
         assertFalse(vo.isCoined());
         assertEquals("硬币余额不足，已完成点赞和收藏", vo.getMessage());
-        verify(coinMapper, never()).insert(any(Coin.class));
+        assertEquals(1, transactionOperations.createSavepointCount);
+        assertEquals(1, transactionOperations.rollbackToSavepointCount);
+        assertEquals(1, transactionOperations.releaseSavepointCount);
         verify(videoStatsMapper, never()).incrementCoinCount(anyLong(), anyInt());
     }
 
     @Test
-    void throwsSystemErrorWhenStatsMissingAndPropagatesRateLimit() {
+    void handlesConcurrentDuplicateLikeFavoriteViaForUpdateAndSkipsUserStatsOnDuplicateCoin() {
+        VideoLike racedLike = new VideoLike();
+        racedLike.setLikeId(501L);
+        Favorite racedFavorite = new Favorite();
+        racedFavorite.setFavoriteId(601L);
+
+        when(videoLikeMapper.selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any())).thenReturn(null);
+        when(favoriteMapper.selectOne(ArgumentMatchers.<Wrapper<Favorite>>any())).thenReturn(null);
+        when(coinMapper.selectOne(ArgumentMatchers.<Wrapper<Coin>>any())).thenReturn(null);
+        when(videoLikeMapper.insert(any(VideoLike.class))).thenThrow(new DuplicateKeyException("dup like"));
+        when(favoriteMapper.insert(any(Favorite.class))).thenThrow(new DuplicateKeyException("dup fav"));
+        when(coinMapper.insert(any(Coin.class))).thenThrow(new DuplicateKeyException("dup coin"));
+        when(videoLikeMapper.selectByUserAndVideoForUpdate(100001L, 200001L)).thenReturn(racedLike);
+        when(favoriteMapper.selectByUserAndVideoForUpdate(100001L, 200001L)).thenReturn(racedFavorite);
+
+        TripleActionVO vo = tripleActionService.tripleAction(actionRequest(200001L, 100001L));
+
+        assertTrue(vo.isLiked());
+        assertTrue(vo.isFavorited());
+        assertTrue(vo.isCoined());
+        assertEquals(501L, vo.getLikeId());
+        assertEquals(601L, vo.getFavoriteId());
+        assertEquals(1, transactionOperations.rollbackToSavepointCount);
+        assertEquals(1, transactionOperations.releaseSavepointCount);
+        verify(videoLikeMapper).selectByUserAndVideoForUpdate(100001L, 200001L);
+        verify(favoriteMapper).selectByUserAndVideoForUpdate(100001L, 200001L);
+        verify(userStatsMapper, never()).deductCoinCount(anyLong(), anyInt());
+        verify(userStatsMapper, never()).incrementCoinCount(anyLong(), anyInt());
+        verify(videoStatsMapper, never()).incrementLikeCount(anyLong());
+        verify(videoStatsMapper, never()).incrementFavoriteCount(anyLong());
+        verify(videoStatsMapper, never()).incrementCoinCount(anyLong(), anyInt());
+    }
+
+    @Test
+    void throwsSystemErrorWhenStatsMissingAndPropagatesRateLimitOutsideTransaction() {
         when(videoLikeMapper.selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any())).thenReturn(null);
         when(videoLikeMapper.insert(any(VideoLike.class))).thenReturn(1);
         when(videoStatsMapper.incrementLikeCount(200001L)).thenReturn(0);
@@ -187,6 +232,7 @@ class TripleActionServiceTest {
         BusinessException statsMissing = assertThrows(BusinessException.class,
                 () -> tripleActionService.tripleAction(actionRequest(200001L, null)));
         assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), statsMissing.getCode());
+        assertEquals(1, transactionOperations.executeCount);
 
         doThrow(new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "操作过于频繁"))
                 .when(rateLimiter)
@@ -195,6 +241,7 @@ class TripleActionServiceTest {
         BusinessException limited = assertThrows(BusinessException.class,
                 () -> tripleActionService.tripleAction(actionRequest(200001L, null)));
         assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), limited.getCode());
+        assertEquals(1, transactionOperations.executeCount);
     }
 
     private VideoActionRequest actionRequest(Long videoId, Long userId) {
@@ -202,5 +249,36 @@ class TripleActionServiceTest {
         request.setVideoId(videoId);
         request.setUserId(userId);
         return request;
+    }
+
+    private static class SavepointRecordingTransactionOperations implements TransactionOperations {
+
+        int executeCount;
+        int createSavepointCount;
+        int rollbackToSavepointCount;
+        int releaseSavepointCount;
+
+        @Override
+        public <T> T execute(TransactionCallback<T> action) {
+            executeCount++;
+            TransactionStatus status = new SimpleTransactionStatus() {
+                @Override
+                public Object createSavepoint() {
+                    createSavepointCount++;
+                    return new Object();
+                }
+
+                @Override
+                public void rollbackToSavepoint(Object savepoint) {
+                    rollbackToSavepointCount++;
+                }
+
+                @Override
+                public void releaseSavepoint(Object savepoint) {
+                    releaseSavepointCount++;
+                }
+            };
+            return action.doInTransaction(status);
+        }
     }
 }

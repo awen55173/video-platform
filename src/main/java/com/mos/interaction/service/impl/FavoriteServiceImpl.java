@@ -13,7 +13,7 @@ import com.mos.video.repository.VideoStatsMapper;
 import com.mos.video.service.VideoLookup;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * 视频收藏与取消收藏服务实现（依赖 VideoLookup 只读边界，避免与 VideoService 循环依赖）
@@ -30,11 +30,13 @@ public class FavoriteServiceImpl extends AbstractVideoToggleInteractionService<F
             VideoLookup videoLookup,
             IdGenerator idGenerator,
             RateLimiter rateLimiter,
+            TransactionOperations transactionOperations,
             @Value("${mos.rate-limit.favorite-per-minute:10}") long favoriteRateLimitMaxRequests) {
         super(
                 videoLookup,
                 idGenerator,
                 rateLimiter,
+                transactionOperations,
                 RedisConstants.FAVORITE_RATE_LIMIT_KEY_PREFIX,
                 RedisConstants.FAVORITE_RATE_LIMIT_WINDOW,
                 RedisConstants.FAVORITE_RATE_LIMIT_TTL,
@@ -46,13 +48,11 @@ public class FavoriteServiceImpl extends AbstractVideoToggleInteractionService<F
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public Long favoriteVideo(VideoActionRequest request) {
         return doAdd(request);
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean cancelFavoriteVideo(CancelVideoActionRequest request) {
         return doCancel(request);
     }

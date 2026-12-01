@@ -31,6 +31,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -44,6 +45,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -63,6 +65,8 @@ class FollowServiceTest {
     @Mock
     private RateLimiter rateLimiter;
 
+    private TransactionOperations transactionOperations;
+
     private FollowService followService;
 
     @BeforeAll
@@ -72,8 +76,9 @@ class FollowServiceTest {
 
     @BeforeEach
     void setUp() {
+        transactionOperations = spy(TransactionOperations.withoutTransaction());
         followService = new FollowServiceImpl(
-                followMapper, userMapper, userStatsMapper, new IdGenerator(1, 1), rateLimiter, 10L);
+                followMapper, userMapper, userStatsMapper, new IdGenerator(1, 1), rateLimiter, transactionOperations, 10L);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 100001L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -138,6 +143,7 @@ class FollowServiceTest {
                 .checkWindowLimit(anyString(), any(), any(), anyLong(), anyString());
         assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(),
                 assertThrows(BusinessException.class, () -> followService.cancelFollow(req)).getCode());
+        verify(transactionOperations, times(2)).execute(any());
     }
 
     @Test

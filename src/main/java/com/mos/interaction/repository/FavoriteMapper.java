@@ -3,10 +3,18 @@ package com.mos.interaction.repository;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.mos.interaction.model.entity.Favorite;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 视频收藏记录表 Mapper
  */
 @Mapper
 public interface FavoriteMapper extends BaseMapper<Favorite> {
+
+    /**
+     * 当前读查询收藏记录，避免 MySQL REPEATABLE READ 下竞态冲突后读到旧快照
+     */
+    @Select("SELECT favorite_id, user_id, video_id, create_time FROM favorite WHERE user_id = #{userId} AND video_id = #{videoId} FOR UPDATE")
+    Favorite selectByUserAndVideoForUpdate(@Param("userId") long userId, @Param("videoId") long videoId);
 }

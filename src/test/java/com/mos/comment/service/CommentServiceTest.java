@@ -33,10 +33,14 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collection;
 import java.util.List;
 
@@ -49,6 +53,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +76,8 @@ class CommentServiceTest {
     @Mock
     private RateLimiter rateLimiter;
 
+    private TransactionOperations transactionOperations;
+    private Clock fixedShanghaiClock;
     private CommentService commentService;
 
     @BeforeAll
@@ -80,9 +87,12 @@ class CommentServiceTest {
 
     @BeforeEach
     void setUp() {
+        transactionOperations = spy(TransactionOperations.withoutTransaction());
+        // 上海时区 +08:00 对应 16:00:00，写入评论 create_time 必须统一转换为 UTC 08:00:00
+        fixedShanghaiClock = Clock.fixed(Instant.parse("2026-12-01T08:00:00Z"), ZoneId.of("Asia/Shanghai"));
         commentService = new CommentServiceImpl(
                 commentMapper, videoStatsMapper, userMapper, videoLookup,
-                new IdGenerator(1, 1), rateLimiter, 10L);
+                new IdGenerator(1, 1), rateLimiter, transactionOperations, fixedShanghaiClock, 10L);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 100001L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -113,6 +123,7 @@ class CommentServiceTest {
         assertEquals(0L, rootVo.getReplyToUserId());
         assertEquals("第一条顶层评论", rootVo.getContent());
         assertEquals("评论者", rootVo.getAuthorNickname());
+        assertEquals(LocalDateTime.of(2026, 12, 1, 8, 0, 0), rootVo.getCreateTime());
 
         Comment firstReply = buildComment(800002L, 200001L, 100002L, 800001L, 800001L, 100001L, "一级回复");
         when(commentMapper.selectById(800002L)).thenReturn(firstReply);
@@ -156,6 +167,7 @@ class CommentServiceTest {
 
         BusinessException limited = assertThrows(BusinessException.class, () -> commentService.createComment(crossVideoReq));
         assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), limited.getCode());
+        verify(transactionOperations, times(1)).execute(any());
     }
 
     @Test
@@ -200,13 +212,20 @@ class CommentServiceTest {
         when(commentMapper.selectPage(ArgumentMatchers.<Page<Comment>>any(), ArgumentMatchers.<Wrapper<Comment>>any()))
                 .thenReturn(rootPage);
 
-        List<Comment> replies = List.of(
+        CommentMapper.ReplyCountRow countRow = new CommentMapper.ReplyCountRow();
+        countRow.setRootId(800001L);
+        countRow.setReplyCount(4);
+        when(commentMapper.countRepliesByRootIds(200001L, List.of(800001L, 800002L)))
+                .thenReturn(List.of(countRow));
+
+        List<Comment> previewReplies = List.of(
                 buildComment(800011L, 200001L, 100002L, 800001L, 800001L, 100001L, "回复1"),
                 buildComment(800012L, 200001L, 100003L, 800001L, 800001L, 100001L, "回复2"),
-                buildComment(800013L, 200001L, 100001L, 800011L, 800001L, 100002L, "回复3"),
-                buildComment(800014L, 200001L, 100004L, 800001L, 800001L, 100001L, "回复4-超出预览")
+                buildComment(800013L, 200001L, 100001L, 800011L, 800001L, 100002L, "回复3")
         );
-        when(commentMapper.selectList(ArgumentMatchers.<Wrapper<Comment>>any())).thenReturn(replies);
+        when(commentMapper.selectPreviewRepliesByRootIds(
+                200001L, List.of(800001L, 800002L), CommentServiceImpl.PREVIEW_REPLY_LIMIT))
+                .thenReturn(previewReplies);
         when(userMapper.selectByIds(any())).thenReturn(List.of(
                 buildUser(100001L, "用户1"),
                 buildUser(100002L, "用户2"),
@@ -222,7 +241,10 @@ class CommentServiceTest {
         assertEquals("用户1", first.getReplies().get(0).getReplyToNickname());
         assertEquals(0, result.getRecords().get(1).getReplyCount());
 
-        verify(commentMapper, times(1)).selectList(ArgumentMatchers.<Wrapper<Comment>>any());
+        verify(commentMapper, never()).selectList(ArgumentMatchers.<Wrapper<Comment>>any());
+        verify(commentMapper, times(1)).countRepliesByRootIds(200001L, List.of(800001L, 800002L));
+        verify(commentMapper, times(1)).selectPreviewRepliesByRootIds(
+                200001L, List.of(800001L, 800002L), CommentServiceImpl.PREVIEW_REPLY_LIMIT);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<Long>> userIdsCaptor = ArgumentCaptor.forClass(Collection.class);
         verify(userMapper, times(1)).selectByIds(userIdsCaptor.capture());

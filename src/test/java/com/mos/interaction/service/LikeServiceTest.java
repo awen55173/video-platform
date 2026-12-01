@@ -28,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -38,9 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -59,6 +61,8 @@ class LikeServiceTest {
     @Mock
     private RateLimiter rateLimiter;
 
+    private TransactionOperations transactionOperations;
+
     private LikeService likeService;
 
     @BeforeAll
@@ -68,8 +72,9 @@ class LikeServiceTest {
 
     @BeforeEach
     void setUp() {
+        transactionOperations = spy(TransactionOperations.withoutTransaction());
         likeService = new LikeServiceImpl(
-                videoLikeMapper, videoStatsMapper, videoLookup, new IdGenerator(1, 1), rateLimiter, 10L);
+                videoLikeMapper, videoStatsMapper, videoLookup, new IdGenerator(1, 1), rateLimiter, transactionOperations, 10L);
         bindCurrentUser(100001L);
     }
 
@@ -127,6 +132,7 @@ class LikeServiceTest {
         BusinessException limited = assertThrows(BusinessException.class,
                 () -> likeService.likeVideo(actionRequest(200001L, null)));
         assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), limited.getCode());
+        verify(transactionOperations, times(1)).execute(any());
     }
 
     @Test

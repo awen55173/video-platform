@@ -22,7 +22,7 @@ import com.mos.user.service.FollowService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.util.Collections;
 import java.util.List;
@@ -32,7 +32,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 用户关注服务实现：唯一索引防重 + 按 user_id 升序更新双方统计防止互关死锁 + 批量查询避免 N+1
+ * 用户关注服务实现：事务外限流 + 唯一索引防重 + 按 user_id 升序更新双方统计防止互关死锁 + 批量查询避免 N+1
  */
 @Service
 public class FollowServiceImpl implements FollowService {
@@ -46,6 +46,7 @@ public class FollowServiceImpl implements FollowService {
     private final UserStatsMapper userStatsMapper;
     private final IdGenerator idGenerator;
     private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
     private final long followRateLimitMaxRequests;
 
     public FollowServiceImpl(
@@ -54,17 +55,18 @@ public class FollowServiceImpl implements FollowService {
             UserStatsMapper userStatsMapper,
             IdGenerator idGenerator,
             RateLimiter rateLimiter,
+            TransactionOperations transactionOperations,
             @Value("${mos.rate-limit.follow-per-minute:10}") long followRateLimitMaxRequests) {
         this.followMapper = followMapper;
         this.userMapper = userMapper;
         this.userStatsMapper = userStatsMapper;
         this.idGenerator = idGenerator;
         this.rateLimiter = rateLimiter;
+        this.transactionOperations = transactionOperations;
         this.followRateLimitMaxRequests = followRateLimitMaxRequests;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean follow(FollowRequest request) {
         ThrowUtils.throwIf(request == null || request.getFolloweeId() == null || request.getFolloweeId() <= 0,
                 ErrorCode.PARAMS_ERROR, "目标用户ID不合法");
@@ -74,26 +76,27 @@ public class FollowServiceImpl implements FollowService {
 
         checkFollowRateLimit(followerId, followeeId);
 
-        User target = userMapper.selectById(followeeId);
-        ThrowUtils.throwIf(target == null, ErrorCode.NOT_FOUND_ERROR, "目标用户不存在");
+        return Boolean.TRUE.equals(transactionOperations.execute(status -> {
+            User target = userMapper.selectById(followeeId);
+            ThrowUtils.throwIf(target == null, ErrorCode.NOT_FOUND_ERROR, "目标用户不存在");
 
-        Follow record = new Follow();
-        record.setFollowId(idGenerator.nextId());
-        record.setFollowerId(followerId);
-        record.setFolloweeId(followeeId);
-        try {
-            int inserted = followMapper.insert(record);
-            ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存关注关系失败");
-        } catch (DuplicateKeyException ex) {
-            throw new BusinessException(ErrorCode.CONFLICT_ERROR, "已关注该用户");
-        }
+            Follow record = new Follow();
+            record.setFollowId(idGenerator.nextId());
+            record.setFollowerId(followerId);
+            record.setFolloweeId(followeeId);
+            try {
+                int inserted = followMapper.insert(record);
+                ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存关注关系失败");
+            } catch (DuplicateKeyException ex) {
+                throw new BusinessException(ErrorCode.CONFLICT_ERROR, "已关注该用户");
+            }
 
-        updateFollowStatsOrdered(followerId, followeeId, true);
-        return true;
+            updateFollowStatsOrdered(followerId, followeeId, true);
+            return true;
+        }));
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public boolean cancelFollow(FollowRequest request) {
         ThrowUtils.throwIf(request == null || request.getFolloweeId() == null || request.getFolloweeId() <= 0,
                 ErrorCode.PARAMS_ERROR, "目标用户ID不合法");
@@ -103,14 +106,16 @@ public class FollowServiceImpl implements FollowService {
 
         checkFollowRateLimit(followerId, followeeId);
 
-        int deleted = followMapper.delete(
-                new LambdaQueryWrapper<Follow>()
-                        .eq(Follow::getFollowerId, followerId)
-                        .eq(Follow::getFolloweeId, followeeId));
-        ThrowUtils.throwIf(deleted != 1, ErrorCode.NOT_FOUND_ERROR, "尚未关注该用户");
+        return Boolean.TRUE.equals(transactionOperations.execute(status -> {
+            int deleted = followMapper.delete(
+                    new LambdaQueryWrapper<Follow>()
+                            .eq(Follow::getFollowerId, followerId)
+                            .eq(Follow::getFolloweeId, followeeId));
+            ThrowUtils.throwIf(deleted != 1, ErrorCode.NOT_FOUND_ERROR, "尚未关注该用户");
 
-        updateFollowStatsOrdered(followerId, followeeId, false);
-        return true;
+            updateFollowStatsOrdered(followerId, followeeId, false);
+            return true;
+        }));
     }
 
     @Override

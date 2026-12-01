@@ -10,18 +10,20 @@ import com.mos.interaction.model.dto.VideoActionRequest;
 import com.mos.security.CurrentUser;
 import com.mos.video.service.VideoLookup;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.Duration;
 import java.util.Objects;
 
 /**
- * 幂等切换型视频互动公共模板（抽取点赞与收藏共用的限流、发布态校验、唯一索引冲突映射、归属校验与原子计数守卫）
+ * 幂等切换型视频互动公共模板（限流在事务外执行，事务内仅保留纯数据库校验、插入与原子计数守卫）
  */
 abstract class AbstractVideoToggleInteractionService<T> {
 
     private final VideoLookup videoLookup;
     private final IdGenerator idGenerator;
     private final RateLimiter rateLimiter;
+    private final TransactionOperations transactionOperations;
     private final String rateLimitKeyPrefix;
     private final Duration rateLimitWindow;
     private final Duration rateLimitTtl;
@@ -32,6 +34,7 @@ abstract class AbstractVideoToggleInteractionService<T> {
             VideoLookup videoLookup,
             IdGenerator idGenerator,
             RateLimiter rateLimiter,
+            TransactionOperations transactionOperations,
             String rateLimitKeyPrefix,
             Duration rateLimitWindow,
             Duration rateLimitTtl,
@@ -40,6 +43,7 @@ abstract class AbstractVideoToggleInteractionService<T> {
         this.videoLookup = videoLookup;
         this.idGenerator = idGenerator;
         this.rateLimiter = rateLimiter;
+        this.transactionOperations = transactionOperations;
         this.rateLimitKeyPrefix = rateLimitKeyPrefix;
         this.rateLimitWindow = rateLimitWindow;
         this.rateLimitTtl = rateLimitTtl;
@@ -54,21 +58,24 @@ abstract class AbstractVideoToggleInteractionService<T> {
         long videoId = request.getVideoId();
 
         checkRateLimit(userId, videoId);
-        videoLookup.requirePublished(videoId);
 
-        long recordId = idGenerator.nextId();
-        T record = buildRecord(recordId, userId, videoId);
+        return transactionOperations.execute(status -> {
+            videoLookup.requirePublished(videoId);
 
-        try {
-            int inserted = insertRecord(record);
-            ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存" + actionLabel + "记录失败");
-        } catch (DuplicateKeyException ex) {
-            throw new BusinessException(ErrorCode.CONFLICT_ERROR, "已" + actionLabel + "该视频");
-        }
+            long recordId = idGenerator.nextId();
+            T record = buildRecord(recordId, userId, videoId);
 
-        int updated = incrementStats(videoId);
-        ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频" + actionLabel + "统计失败");
-        return recordId;
+            try {
+                int inserted = insertRecord(record);
+                ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存" + actionLabel + "记录失败");
+            } catch (DuplicateKeyException ex) {
+                throw new BusinessException(ErrorCode.CONFLICT_ERROR, "已" + actionLabel + "该视频");
+            }
+
+            int updated = incrementStats(videoId);
+            ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频" + actionLabel + "统计失败");
+            return recordId;
+        });
     }
 
     protected boolean doCancel(CancelVideoActionRequest request) {
@@ -82,19 +89,21 @@ abstract class AbstractVideoToggleInteractionService<T> {
         long videoId = request.getVideoId();
         checkRateLimit(userId, videoId);
 
-        T existing = findById(recordId);
-        ThrowUtils.throwIf(existing == null, ErrorCode.NOT_FOUND_ERROR, actionLabel + "记录不存在");
-        ThrowUtils.throwIf(!Objects.equals(extractUserId(existing), userId),
-                ErrorCode.NO_AUTH_ERROR, "无权取消他人" + actionLabel);
-        ThrowUtils.throwIf(!Objects.equals(extractVideoId(existing), videoId),
-                ErrorCode.PARAMS_ERROR, actionLabel + "记录与视频不匹配");
+        return Boolean.TRUE.equals(transactionOperations.execute(status -> {
+            T existing = findById(recordId);
+            ThrowUtils.throwIf(existing == null, ErrorCode.NOT_FOUND_ERROR, actionLabel + "记录不存在");
+            ThrowUtils.throwIf(!Objects.equals(extractUserId(existing), userId),
+                    ErrorCode.NO_AUTH_ERROR, "无权取消他人" + actionLabel);
+            ThrowUtils.throwIf(!Objects.equals(extractVideoId(existing), videoId),
+                    ErrorCode.PARAMS_ERROR, actionLabel + "记录与视频不匹配");
 
-        int deleted = deleteRecord(recordId, userId, videoId);
-        ThrowUtils.throwIf(deleted != 1, ErrorCode.NOT_FOUND_ERROR, actionLabel + "记录不存在或已取消");
+            int deleted = deleteRecord(recordId, userId, videoId);
+            ThrowUtils.throwIf(deleted != 1, ErrorCode.NOT_FOUND_ERROR, actionLabel + "记录不存在或已取消");
 
-        int updated = decrementStats(videoId);
-        ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频" + actionLabel + "统计失败");
-        return true;
+            int updated = decrementStats(videoId);
+            ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频" + actionLabel + "统计失败");
+            return true;
+        }));
     }
 
     private void checkRateLimit(long userId, long videoId) {

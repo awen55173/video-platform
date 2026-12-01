@@ -41,8 +41,9 @@ class JwtUtilTest {
     @Test
     void shouldRejectTamperedWrongKeyExpiredAndOversizedTokens() {
         String token = jwtUtil.generateToken(100001L);
-        char last = token.charAt(token.length() - 1);
-        String tampered = token.substring(0, token.length() - 1) + (last == 'a' ? 'b' : 'a');
+        int sigIdx = token.lastIndexOf('.') + 2;
+        char ch = token.charAt(sigIdx);
+        String tampered = token.substring(0, sigIdx) + (ch == 'A' ? 'B' : 'A') + token.substring(sigIdx + 1);
 
         assertTrue(jwtUtil.parseUserId(tampered).isEmpty());
         assertTrue(jwtUtil.parseUserId(new JwtUtil(SECRET_B, 3600).generateToken(100001L)).isEmpty());

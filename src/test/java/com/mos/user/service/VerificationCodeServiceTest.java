@@ -2,7 +2,9 @@ package com.mos.user.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.TimeConstants;
 import com.mos.infra.MailSender;
+import com.mos.infra.RateLimiter;
 import com.mos.user.service.impl.VerificationCodeServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,15 +15,20 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -38,13 +45,35 @@ class VerificationCodeServiceTest {
     @Mock
     private MailSender mailSender;
 
+    @Mock
+    private RateLimiter rateLimiter;
+
+    private AtomicReference<Instant> currentInstant;
+    private Clock clock;
     private VerificationCodeService verificationCodeService;
     private Map<String, String> store;
 
     @BeforeEach
     void setUp() {
         store = new HashMap<>();
-        verificationCodeService = new VerificationCodeServiceImpl(redisTemplate, mailSender);
+        currentInstant = new AtomicReference<>(Instant.parse("2026-12-01T12:00:00Z"));
+        clock = new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return TimeConstants.BUSINESS_ZONE;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return Clock.fixed(currentInstant.get(), zone);
+            }
+
+            @Override
+            public Instant instant() {
+                return currentInstant.get();
+            }
+        };
+        verificationCodeService = new VerificationCodeServiceImpl(redisTemplate, mailSender, rateLimiter, clock);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
                 .thenAnswer(inv -> {
@@ -56,7 +85,7 @@ class VerificationCodeServiceTest {
                     store.put(key, val);
                     return true;
                 });
-        lenient().when(valueOperations.increment(anyString()))
+        lenient().when(rateLimiter.incrementAndGet(anyString(), any(Duration.class)))
                 .thenAnswer(inv -> {
                     String key = inv.getArgument(0);
                     long next = Long.parseLong(store.getOrDefault(key, "0")) + 1L;
@@ -100,7 +129,7 @@ class VerificationCodeServiceTest {
     @Test
     void shouldRejectWhenDailyLimitExceeded() {
         when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
-        when(valueOperations.increment(anyString())).thenReturn(21L);
+        when(rateLimiter.incrementAndGet(anyString(), any(Duration.class))).thenReturn(21L);
 
         BusinessException ex = assertThrows(
                 BusinessException.class,
@@ -131,5 +160,37 @@ class VerificationCodeServiceTest {
         assertEquals("验证码错误次数过多，请重新获取", fifth.getMessage());
         assertThrows(BusinessException.class,
                 () -> verificationCodeService.verifyAndConsume("brute@mos.local", realCode));
+    }
+
+    @Test
+    void shouldRejectConcurrentReplayWhenCodeAlreadyConsumedBetweenGetAndDelete() {
+        String codeKey = VerificationCodeServiceImpl.CODE_KEY_PREFIX + "race@mos.local";
+        when(valueOperations.get(codeKey)).thenReturn("123456");
+        when(redisTemplate.delete(codeKey)).thenReturn(false);
+
+        BusinessException ex = assertThrows(
+                BusinessException.class,
+                () -> verificationCodeService.verifyAndConsume("race@mos.local", "123456")
+        );
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(), ex.getCode());
+        assertEquals("验证码已过期或已使用", ex.getMessage());
+    }
+
+    @Test
+    void shouldRollOverDailyQuotaAtShanghaiMidnight() {
+        currentInstant.set(Instant.parse("2026-12-01T15:59:59Z"));
+        verificationCodeService.sendCode("tz@mos.local");
+        verify(rateLimiter).incrementAndGet(
+                eq(VerificationCodeServiceImpl.DAILY_KEY_PREFIX + "20261201:tz@mos.local"),
+                eq(Duration.ofDays(1))
+        );
+
+        store.remove(VerificationCodeServiceImpl.COOLDOWN_KEY_PREFIX + "tz@mos.local");
+        currentInstant.set(Instant.parse("2026-12-01T16:00:00Z"));
+        verificationCodeService.sendCode("tz@mos.local");
+        verify(rateLimiter).incrementAndGet(
+                eq(VerificationCodeServiceImpl.DAILY_KEY_PREFIX + "20261202:tz@mos.local"),
+                eq(Duration.ofDays(1))
+        );
     }
 }

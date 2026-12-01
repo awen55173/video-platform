@@ -47,7 +47,6 @@ public class WebConfig implements WebMvcConfigurer {
                         "/user/info",
                         "/category/**",
                         "/video/list",
-                        "/video/detail/**",
                         "/comment/list",
                         "/search/**",
                         "/danmaku/window/**",

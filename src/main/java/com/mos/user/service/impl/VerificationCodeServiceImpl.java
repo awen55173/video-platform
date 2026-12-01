@@ -3,7 +3,9 @@ package com.mos.user.service.impl;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
+import com.mos.common.TimeConstants;
 import com.mos.infra.MailSender;
+import com.mos.infra.RateLimiter;
 import com.mos.user.service.VerificationCodeService;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -11,9 +13,9 @@ import org.springframework.stereotype.Service;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
@@ -38,10 +40,18 @@ public class VerificationCodeServiceImpl implements VerificationCodeService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final StringRedisTemplate redisTemplate;
     private final MailSender mailSender;
+    private final RateLimiter rateLimiter;
+    private final Clock clock;
 
-    public VerificationCodeServiceImpl(StringRedisTemplate redisTemplate, MailSender mailSender) {
+    public VerificationCodeServiceImpl(
+            StringRedisTemplate redisTemplate,
+            MailSender mailSender,
+            RateLimiter rateLimiter,
+            Clock clock) {
         this.redisTemplate = redisTemplate;
         this.mailSender = mailSender;
+        this.rateLimiter = rateLimiter;
+        this.clock = clock;
     }
 
     @Override
@@ -51,12 +61,10 @@ public class VerificationCodeServiceImpl implements VerificationCodeService {
         Boolean acquired = redisTemplate.opsForValue().setIfAbsent(cooldownKey, "1", COOLDOWN_TTL);
         ThrowUtils.throwIf(!Boolean.TRUE.equals(acquired), ErrorCode.TOO_MANY_REQUESTS, "请求过于频繁，请 60 秒后再试");
 
-        String dailyKey = DAILY_KEY_PREFIX + LocalDate.now(ZoneOffset.UTC).format(DAY_FORMATTER) + ":" + email;
-        Long dailyCount = redisTemplate.opsForValue().increment(dailyKey);
-        if (dailyCount != null && dailyCount == 1L) {
-            redisTemplate.expire(dailyKey, DAILY_TTL);
-        }
-        ThrowUtils.throwIf(dailyCount != null && dailyCount > DAILY_SEND_LIMIT,
+        String dailyKey = DAILY_KEY_PREFIX + LocalDate.now(clock.withZone(TimeConstants.BUSINESS_ZONE)).format(DAY_FORMATTER)
+                + ":" + email;
+        long dailyCount = rateLimiter.incrementAndGet(dailyKey, DAILY_TTL);
+        ThrowUtils.throwIf(dailyCount > DAILY_SEND_LIMIT,
                 ErrorCode.TOO_MANY_REQUESTS, "今日发送验证码次数已达上限");
 
         String code = String.format("%06d", secureRandom.nextInt(1_000_000));
@@ -81,16 +89,14 @@ public class VerificationCodeServiceImpl implements VerificationCodeService {
                 code.getBytes(StandardCharsets.UTF_8)
         );
         if (matched) {
-            redisTemplate.delete(codeKey);
+            Boolean consumed = redisTemplate.delete(codeKey);
+            ThrowUtils.throwIf(!Boolean.TRUE.equals(consumed), ErrorCode.PARAMS_ERROR, "验证码已过期或已使用");
             redisTemplate.delete(failKey);
             return;
         }
 
-        Long fails = redisTemplate.opsForValue().increment(failKey);
-        if (fails != null && fails == 1L) {
-            redisTemplate.expire(failKey, CODE_TTL);
-        }
-        if (fails != null && fails >= MAX_VERIFY_FAILURES) {
+        long fails = rateLimiter.incrementAndGet(failKey, CODE_TTL);
+        if (fails >= MAX_VERIFY_FAILURES) {
             redisTemplate.delete(codeKey);
             redisTemplate.delete(failKey);
             throw new BusinessException(ErrorCode.PARAMS_ERROR, "验证码错误次数过多，请重新获取");

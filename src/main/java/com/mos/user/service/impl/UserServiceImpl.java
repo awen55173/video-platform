@@ -6,6 +6,7 @@ import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
 import com.mos.infra.IdGenerator;
+import com.mos.infra.RateLimiter;
 import com.mos.security.CurrentUser;
 import com.mos.security.PasswordHasher;
 import com.mos.security.SessionAuthentication;
@@ -47,6 +48,7 @@ public class UserServiceImpl implements UserService {
     private final SessionAuthentication sessionAuthentication;
     private final IdGenerator idGenerator;
     private final StringRedisTemplate redisTemplate;
+    private final RateLimiter rateLimiter;
 
     public UserServiceImpl(
             UserMapper userMapper,
@@ -56,7 +58,8 @@ public class UserServiceImpl implements UserService {
             PasswordHasher passwordHasher,
             SessionAuthentication sessionAuthentication,
             IdGenerator idGenerator,
-            StringRedisTemplate redisTemplate) {
+            StringRedisTemplate redisTemplate,
+            RateLimiter rateLimiter) {
         this.userMapper = userMapper;
         this.userStatsMapper = userStatsMapper;
         this.userPersistenceService = userPersistenceService;
@@ -65,6 +68,7 @@ public class UserServiceImpl implements UserService {
         this.sessionAuthentication = sessionAuthentication;
         this.idGenerator = idGenerator;
         this.redisTemplate = redisTemplate;
+        this.rateLimiter = rateLimiter;
     }
 
     @Override
@@ -202,10 +206,7 @@ public class UserServiceImpl implements UserService {
     }
 
     private void recordLoginFailure(String failKey) {
-        Long count = redisTemplate.opsForValue().increment(failKey);
-        if (count != null && count == 1L) {
-            redisTemplate.expire(failKey, LOGIN_FAIL_WINDOW);
-        }
+        rateLimiter.incrementAndGet(failKey, LOGIN_FAIL_WINDOW);
     }
 
     private String normalizeEmail(String rawEmail) {

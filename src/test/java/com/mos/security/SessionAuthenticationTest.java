@@ -68,8 +68,9 @@ class SessionAuthenticationTest {
     @Test
     void shouldRejectInvalidHeaderOrForgedTokenWithoutTouchingRedis() {
         String token = jwtUtil.generateToken(100001L);
-        char last = token.charAt(token.length() - 1);
-        String forged = token.substring(0, token.length() - 1) + (last == 'a' ? 'b' : 'a');
+        int sigIdx = token.lastIndexOf('.') + 2;
+        char ch = token.charAt(sigIdx);
+        String forged = token.substring(0, sigIdx) + (ch == 'A' ? 'B' : 'A') + token.substring(sigIdx + 1);
 
         assertTrue(sessionAuthentication.authenticate(null).isEmpty());
         assertTrue(sessionAuthentication.authenticate(" ").isEmpty());

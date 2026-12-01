@@ -3,6 +3,7 @@ package com.mos.user.service;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.infra.IdGenerator;
+import com.mos.infra.RateLimiter;
 import com.mos.security.CurrentUser;
 import com.mos.security.PasswordHasher;
 import com.mos.security.SessionAuthentication;
@@ -29,6 +30,8 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -64,6 +67,9 @@ class UserServiceTest {
     @Mock
     private ValueOperations<String, String> valueOperations;
 
+    @Mock
+    private RateLimiter rateLimiter;
+
     private PasswordHasher passwordHasher;
     private IdGenerator idGenerator;
     private UserService userService;
@@ -80,7 +86,8 @@ class UserServiceTest {
                 passwordHasher,
                 sessionAuthentication,
                 idGenerator,
-                redisTemplate
+                redisTemplate,
+                rateLimiter
         );
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
@@ -147,11 +154,12 @@ class UserServiceTest {
 
         when(valueOperations.get("mos:login:fail:unknown@mos.local")).thenReturn(null);
         when(userMapper.selectOne(any())).thenReturn(null);
-        when(valueOperations.increment("mos:login:fail:unknown@mos.local")).thenReturn(1L);
+        when(rateLimiter.incrementAndGet("mos:login:fail:unknown@mos.local", Duration.ofMinutes(15))).thenReturn(1L);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> userService.loginByPassword(req));
         assertEquals(ErrorCode.PARAMS_ERROR.getCode(), ex.getCode());
         assertEquals("账号或密码错误", ex.getMessage());
+        verify(rateLimiter).incrementAndGet("mos:login:fail:unknown@mos.local", Duration.ofMinutes(15));
 
         when(valueOperations.get("mos:login:fail:unknown@mos.local")).thenReturn("5");
         BusinessException limited = assertThrows(BusinessException.class, () -> userService.loginByPassword(req));

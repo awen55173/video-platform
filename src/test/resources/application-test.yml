@@ -14,6 +14,8 @@ spring:
       password: test-only-placeholder
 
 mos:
+  redisson:
+    enabled: false
   jwt:
     secret-base64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
     ttl-seconds: 3600

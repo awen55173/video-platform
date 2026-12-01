@@ -14,12 +14,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Optional;
 
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -37,7 +39,7 @@ class AuthInterceptorTest {
     @BeforeEach
     void setUp() {
         AuthInterceptor interceptor = new AuthInterceptor(sessionAuthentication, new ObjectMapper());
-        mockMvc = MockMvcBuilders.standaloneSetup(new ProtectedTestController())
+        mockMvc = MockMvcBuilders.standaloneSetup(new ProtectedTestController(), new OptionalAuthTestController())
                 .addInterceptors(interceptor)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -82,6 +84,37 @@ class AuthInterceptorTest {
                 .andExpect(jsonPath("$.code").value(ErrorCode.NO_AUTH_ERROR.getCode()));
     }
 
+    @Test
+    void shouldAllowOptionalAuthPathsWithOrWithoutTokenAndStripContextPath() throws Exception {
+        when(sessionAuthentication.authenticate("Bearer valid-token")).thenReturn(Optional.of(100001L));
+        lenient().when(sessionAuthentication.authenticate(null)).thenReturn(Optional.empty());
+        when(sessionAuthentication.authenticate("Bearer expired-token")).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/video/detail")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(100001L));
+
+        mockMvc.perform(get("/video/detail")
+                        .requestAttr(CurrentUser.REQUEST_USER_ID_ATTR, 999999L))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(-1L));
+
+        mockMvc.perform(get("/video/detail/200001")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer expired-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(-1L));
+
+        mockMvc.perform(get("/api/video/detail")
+                        .contextPath("/api"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(-1L));
+    }
+
     @RestController
     @RequestMapping("/protected")
     static class ProtectedTestController {
@@ -94,6 +127,21 @@ class AuthInterceptorTest {
         @GetMapping("/match")
         public BaseResponse<Long> match(@RequestParam(required = false) Long userId) {
             return ResultUtils.success(CurrentUser.requireMatchingUser(userId));
+        }
+    }
+
+    @RestController
+    @RequestMapping("/video/detail")
+    static class OptionalAuthTestController {
+
+        @GetMapping
+        public BaseResponse<Long> detail() {
+            return ResultUtils.success(CurrentUser.getUserId().orElse(-1L));
+        }
+
+        @GetMapping("/{id}")
+        public BaseResponse<Long> detailById(@PathVariable Long id) {
+            return ResultUtils.success(CurrentUser.getUserId().orElse(-1L));
         }
     }
 }

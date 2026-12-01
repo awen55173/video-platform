@@ -40,6 +40,9 @@ public final class RedisConstants {
     public static final String TRIPLE_RATE_LIMIT_KEY_PREFIX = "mos:rate:triple:";
     public static final Duration TRIPLE_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
     public static final Duration TRIPLE_RATE_LIMIT_TTL = Duration.ofSeconds(80);
+    public static final String COMMENT_RATE_LIMIT_KEY_PREFIX = "mos:rate:comment:";
+    public static final Duration COMMENT_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
+    public static final Duration COMMENT_RATE_LIMIT_TTL = Duration.ofSeconds(80);
 
     private RedisConstants() {
     }

@@ -61,3 +61,4 @@ mos:
     favorite-per-minute: ${MOS_RATE_LIMIT_FAVORITE_PER_MINUTE:10}
     coin-per-minute: ${MOS_RATE_LIMIT_COIN_PER_MINUTE:10}
     triple-per-minute: ${MOS_RATE_LIMIT_TRIPLE_PER_MINUTE:10}
+    comment-per-minute: ${MOS_RATE_LIMIT_COMMENT_PER_MINUTE:10}

@@ -8,6 +8,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
 import com.mos.common.ThrowUtils;
+import com.mos.interaction.model.entity.Coin;
+import com.mos.interaction.model.entity.Favorite;
+import com.mos.interaction.model.entity.VideoLike;
+import com.mos.interaction.repository.CoinMapper;
+import com.mos.interaction.repository.FavoriteMapper;
+import com.mos.interaction.repository.VideoLikeMapper;
 import com.mos.security.CurrentUser;
 import com.mos.user.model.entity.User;
 import com.mos.user.repository.UserMapper;
@@ -29,6 +35,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -51,6 +58,9 @@ public class VideoServiceImpl implements VideoService {
     private final CategoryMapper categoryMapper;
     private final UserMapper userMapper;
     private final VideoLookup videoLookup;
+    private final VideoLikeMapper videoLikeMapper;
+    private final CoinMapper coinMapper;
+    private final FavoriteMapper favoriteMapper;
     private final ObjectMapper objectMapper;
 
     public VideoServiceImpl(
@@ -59,12 +69,18 @@ public class VideoServiceImpl implements VideoService {
             CategoryMapper categoryMapper,
             UserMapper userMapper,
             VideoLookup videoLookup,
+            VideoLikeMapper videoLikeMapper,
+            CoinMapper coinMapper,
+            FavoriteMapper favoriteMapper,
             ObjectMapper objectMapper) {
         this.videoMapper = videoMapper;
         this.videoStatsMapper = videoStatsMapper;
         this.categoryMapper = categoryMapper;
         this.userMapper = userMapper;
         this.videoLookup = videoLookup;
+        this.videoLikeMapper = videoLikeMapper;
+        this.coinMapper = coinMapper;
+        this.favoriteMapper = favoriteMapper;
         this.objectMapper = objectMapper;
     }
 
@@ -86,9 +102,33 @@ public class VideoServiceImpl implements VideoService {
                 : null;
         List<String> tags = parseTags(video.getTags());
 
-        // 第 05-10 步将结合当前登录用户补齐 liked/coined/favorited 实时互动状态
-        CurrentUser.getUserId();
-        return VideoDetailVO.from(video, author, category, stats, tags, false, false, false);
+        Optional<Long> viewerId = CurrentUser.getUserId();
+        boolean liked = false;
+        boolean coined = false;
+        boolean favorited = false;
+        Long likeId = null;
+        Long favoriteId = null;
+        if (viewerId.isPresent()) {
+            Long uid = viewerId.get();
+            VideoLike like = videoLikeMapper.selectOne(new LambdaQueryWrapper<VideoLike>()
+                    .select(VideoLike::getLikeId)
+                    .eq(VideoLike::getUserId, uid)
+                    .eq(VideoLike::getVideoId, videoId));
+            liked = like != null;
+            likeId = like != null ? like.getLikeId() : null;
+
+            coined = coinMapper.exists(new LambdaQueryWrapper<Coin>()
+                    .eq(Coin::getUserId, uid)
+                    .eq(Coin::getVideoId, videoId));
+
+            Favorite favorite = favoriteMapper.selectOne(new LambdaQueryWrapper<Favorite>()
+                    .select(Favorite::getFavoriteId)
+                    .eq(Favorite::getUserId, uid)
+                    .eq(Favorite::getVideoId, videoId));
+            favorited = favorite != null;
+            favoriteId = favorite != null ? favorite.getFavoriteId() : null;
+        }
+        return VideoDetailVO.from(video, author, category, stats, tags, liked, coined, favorited, likeId, favoriteId);
     }
 
     @Override

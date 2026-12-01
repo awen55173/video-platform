@@ -3,23 +3,30 @@ package com.mos.video.service;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
+import com.mos.security.CurrentUser;
 import com.mos.video.model.enums.VideoStatus;
 import com.mos.video.model.vo.CategoryVO;
 import com.mos.video.model.vo.VideoCardVO;
 import com.mos.video.model.vo.VideoDetailVO;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -97,7 +104,39 @@ class VideoReadIntegrationTest {
                     is_delete       TINYINT      NOT NULL DEFAULT 0
                 )
                 """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS video_like (
+                    like_id     BIGINT       NOT NULL PRIMARY KEY,
+                    user_id     BIGINT       NOT NULL,
+                    video_id    BIGINT       NOT NULL,
+                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    CONSTRAINT uk_video_like_user_video UNIQUE (user_id, video_id)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS favorite (
+                    favorite_id BIGINT       NOT NULL PRIMARY KEY,
+                    user_id     BIGINT       NOT NULL,
+                    video_id    BIGINT       NOT NULL,
+                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    CONSTRAINT uk_favorite_user_video UNIQUE (user_id, video_id)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS coin (
+                    coin_id     BIGINT       NOT NULL PRIMARY KEY,
+                    user_id     BIGINT       NOT NULL,
+                    video_id    BIGINT       NOT NULL,
+                    amount      TINYINT      NOT NULL DEFAULT 1,
+                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    CONSTRAINT uk_coin_user_video UNIQUE (user_id, video_id)
+                )
+                """);
 
+        RequestContextHolder.resetRequestAttributes();
+        jdbcTemplate.execute("DELETE FROM coin");
+        jdbcTemplate.execute("DELETE FROM favorite");
+        jdbcTemplate.execute("DELETE FROM video_like");
         jdbcTemplate.execute("DELETE FROM video_stats");
         jdbcTemplate.execute("DELETE FROM video");
         jdbcTemplate.execute("DELETE FROM `user`");
@@ -166,5 +205,47 @@ class VideoReadIntegrationTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> videoService.getVideoDetail(200003L));
         assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    void getVideoDetailReturnsViewerSpecificInteractionStatusAndAllFalseWhenAnonymous() {
+        jdbcTemplate.update("INSERT INTO video_like (like_id, user_id, video_id) VALUES (300001, 100001, 200001)");
+        jdbcTemplate.update("INSERT INTO favorite (favorite_id, user_id, video_id) VALUES (400001, 100001, 200001)");
+        jdbcTemplate.update("INSERT INTO coin (coin_id, user_id, video_id, amount) VALUES (500001, 100002, 200001, 1)");
+
+        RequestContextHolder.resetRequestAttributes();
+        VideoDetailVO anonymous = videoService.getVideoDetail(200001L);
+        assertFalse(anonymous.isLiked());
+        assertFalse(anonymous.isCoined());
+        assertFalse(anonymous.isFavorited());
+        assertNull(anonymous.getLikeId());
+        assertNull(anonymous.getFavoriteId());
+
+        setCurrentViewer(100001L);
+        VideoDetailVO user1Detail = videoService.getVideoDetail(200001L);
+        assertTrue(user1Detail.isLiked());
+        assertEquals(300001L, user1Detail.getLikeId());
+        assertTrue(user1Detail.isFavorited());
+        assertEquals(400001L, user1Detail.getFavoriteId());
+        assertFalse(user1Detail.isCoined());
+
+        setCurrentViewer(100002L);
+        VideoDetailVO user2Detail = videoService.getVideoDetail(200001L);
+        assertFalse(user2Detail.isLiked());
+        assertNull(user2Detail.getLikeId());
+        assertFalse(user2Detail.isFavorited());
+        assertNull(user2Detail.getFavoriteId());
+        assertTrue(user2Detail.isCoined());
+    }
+
+    @AfterEach
+    void resetRequestContext() {
+        RequestContextHolder.resetRequestAttributes();
+    }
+
+    private void setCurrentViewer(Long userId) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, userId);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 }

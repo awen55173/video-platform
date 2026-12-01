@@ -40,6 +40,8 @@ public class VideoDetailVO {
     private boolean liked;
     private boolean coined;
     private boolean favorited;
+    private Long likeId;
+    private Long favoriteId;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 
@@ -52,6 +54,20 @@ public class VideoDetailVO {
             boolean liked,
             boolean coined,
             boolean favorited) {
+        return from(video, author, category, stats, tags, liked, coined, favorited, null, null);
+    }
+
+    public static VideoDetailVO from(
+            Video video,
+            User author,
+            Category category,
+            VideoStats stats,
+            List<String> tags,
+            boolean liked,
+            boolean coined,
+            boolean favorited,
+            Long likeId,
+            Long favoriteId) {
         return VideoDetailVO.builder()
                 .videoId(video.getVideoId())
                 .userId(video.getUserId())
@@ -76,6 +92,8 @@ public class VideoDetailVO {
                 .liked(liked)
                 .coined(coined)
                 .favorited(favorited)
+                .likeId(likeId)
+                .favoriteId(favoriteId)
                 .createTime(video.getCreateTime())
                 .updateTime(video.getUpdateTime())
                 .build();

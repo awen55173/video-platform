@@ -8,6 +8,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
+import com.mos.interaction.model.entity.Coin;
+import com.mos.interaction.model.entity.Favorite;
+import com.mos.interaction.model.entity.VideoLike;
+import com.mos.interaction.repository.CoinMapper;
+import com.mos.interaction.repository.FavoriteMapper;
+import com.mos.interaction.repository.VideoLikeMapper;
+import com.mos.security.CurrentUser;
 import com.mos.user.model.entity.User;
 import com.mos.user.repository.UserMapper;
 import com.mos.video.model.entity.Category;
@@ -21,6 +28,7 @@ import com.mos.video.repository.VideoMapper;
 import com.mos.video.repository.VideoStatsMapper;
 import com.mos.video.service.impl.VideoServiceImpl;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +37,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -36,12 +47,14 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -62,17 +75,44 @@ class VideoServiceTest {
     @Mock
     private VideoLookup videoLookup;
 
+    @Mock
+    private VideoLikeMapper videoLikeMapper;
+
+    @Mock
+    private CoinMapper coinMapper;
+
+    @Mock
+    private FavoriteMapper favoriteMapper;
+
     private VideoService videoService;
 
     @BeforeAll
     static void initMybatisPlusLambdaCache() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), Video.class);
+        MybatisConfiguration config = new MybatisConfiguration();
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), Video.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), VideoLike.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), Coin.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(config, ""), Favorite.class);
     }
 
     @BeforeEach
     void setUp() {
+        RequestContextHolder.resetRequestAttributes();
         videoService = new VideoServiceImpl(
-                videoMapper, videoStatsMapper, categoryMapper, userMapper, videoLookup, new ObjectMapper());
+                videoMapper,
+                videoStatsMapper,
+                categoryMapper,
+                userMapper,
+                videoLookup,
+                videoLikeMapper,
+                coinMapper,
+                favoriteMapper,
+                new ObjectMapper());
+    }
+
+    @AfterEach
+    void tearDown() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     @Test
@@ -167,12 +207,54 @@ class VideoServiceTest {
         assertFalse(detail.isLiked());
         assertFalse(detail.isCoined());
         assertFalse(detail.isFavorited());
+        assertNull(detail.getLikeId());
+        assertNull(detail.getFavoriteId());
+        verifyNoInteractions(videoLikeMapper, coinMapper, favoriteMapper);
 
         Video malformed = buildVideo(200002L, 100001L, 0, "not-valid-json");
         when(videoLookup.requirePublished(200002L)).thenReturn(malformed);
         VideoDetailVO degraded = videoService.getVideoDetail(200002L);
         assertTrue(degraded.getTags().isEmpty());
         assertEquals("", degraded.getCategoryName());
+        assertFalse(degraded.isLiked());
+        assertFalse(degraded.isCoined());
+        assertFalse(degraded.isFavorited());
+        verifyNoInteractions(videoLikeMapper, coinMapper, favoriteMapper);
+    }
+
+    @Test
+    void getVideoDetailPopulatesInteractionStatusForAuthenticatedViewer() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 100001L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        Video v1 = buildVideo(200001L, 100002L, 7, "[\"Java\"]");
+        when(videoLookup.requirePublished(200001L)).thenReturn(v1);
+        when(videoStatsMapper.selectById(200001L)).thenReturn(buildStats(200001L, 88L, 9L, 3L));
+        when(userMapper.selectById(100002L)).thenReturn(buildUser(100002L, "作者B"));
+        Category cat = new Category();
+        cat.setCategoryId(7);
+        cat.setCategoryName("科技");
+        when(categoryMapper.selectById(7)).thenReturn(cat);
+
+        VideoLike like = new VideoLike();
+        like.setLikeId(300001L);
+        when(videoLikeMapper.selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any())).thenReturn(like);
+        when(coinMapper.exists(ArgumentMatchers.<Wrapper<Coin>>any())).thenReturn(false);
+        Favorite favorite = new Favorite();
+        favorite.setFavoriteId(400001L);
+        when(favoriteMapper.selectOne(ArgumentMatchers.<Wrapper<Favorite>>any())).thenReturn(favorite);
+
+        VideoDetailVO detail = videoService.getVideoDetail(200001L);
+
+        assertTrue(detail.isLiked());
+        assertEquals(300001L, detail.getLikeId());
+        assertFalse(detail.isCoined());
+        assertTrue(detail.isFavorited());
+        assertEquals(400001L, detail.getFavoriteId());
+        verify(videoLikeMapper).selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any());
+        verify(coinMapper).exists(ArgumentMatchers.<Wrapper<Coin>>any());
+        verify(favoriteMapper).selectOne(ArgumentMatchers.<Wrapper<Favorite>>any());
     }
 
     private Video buildVideo(Long videoId, Long userId, Integer categoryId, String tags) {

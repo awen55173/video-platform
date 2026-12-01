@@ -83,7 +83,11 @@ class VideoReadControllerTest {
                 .videoId(200001L)
                 .title("演示视频")
                 .tags(List.of("Java"))
-                .liked(false)
+                .liked(true)
+                .coined(false)
+                .favorited(true)
+                .likeId(300001L)
+                .favoriteId(400001L)
                 .build();
         when(videoService.getVideoDetail(200001L)).thenReturn(detail);
 
@@ -94,7 +98,11 @@ class VideoReadControllerTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.title").value("演示视频"))
                 .andExpect(jsonPath("$.data.tags[0]").value("Java"))
-                .andExpect(jsonPath("$.data.liked").value(false));
+                .andExpect(jsonPath("$.data.liked").value(true))
+                .andExpect(jsonPath("$.data.coined").value(false))
+                .andExpect(jsonPath("$.data.favorited").value(true))
+                .andExpect(jsonPath("$.data.likeId").value(300001L))
+                .andExpect(jsonPath("$.data.favoriteId").value(400001L));
 
         when(videoService.listSubmittedVideos(100001L, 1, 20)).thenReturn(pageResult);
 

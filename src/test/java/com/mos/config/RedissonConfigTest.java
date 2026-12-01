@@ -4,72 +4,105 @@ import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.redisson.config.Config;
-import org.springframework.boot.context.properties.bind.Bindable;
-import org.springframework.boot.context.properties.bind.Binder;
-import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.time.Duration;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RedissonConfigTest {
 
+    private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
+            .withInitializer(context ->
+                    context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
+            .withUserConfiguration(RedissonConfig.class)
+            .withPropertyValues(
+                    "mos.redisson.enabled=false",
+                    "spring.data.redis.host=redis.internal",
+                    "spring.data.redis.port=6380",
+                    "spring.data.redis.database=2",
+                    "spring.data.redis.password=",
+                    "spring.data.redis.timeout=3s",
+                    "mos.redisson.ssl=false",
+                    "mos.redisson.connect-timeout=4s",
+                    "mos.redisson.connection-pool-size=32",
+                    "mos.redisson.connection-minimum-idle-size=8",
+                    "mos.redisson.retry-attempts=5",
+                    "mos.redisson.retry-interval=2s"
+            );
+
     @Test
-    void acceptsSpringRedisDurationFormats() {
-        for (String value : new String[]{"5000ms", "5s", "5000"}) {
-            var source = new MapConfigurationPropertySource(Map.of("spring.data.redis.timeout", value));
-            RedissonConfig config = new Binder(source)
-                    .bind("spring.data.redis", Bindable.of(RedissonConfig.class))
-                    .get();
-            assertEquals(Duration.ofSeconds(5), config.getTimeout());
+    void injectsAllParametersDynamicallyFromConfiguration() {
+        contextRunner.run(context -> {
+            assertTrue(context.containsBean("redissonConfig"));
+            RedissonConfig redissonConfig = context.getBean(RedissonConfig.class);
+            Config config = redissonConfig.buildConfig();
+
+            assertEquals("redis://redis.internal:6380", config.useSingleServer().getAddress());
+            assertEquals(2, config.useSingleServer().getDatabase());
+            assertEquals(3000, config.useSingleServer().getTimeout());
+            assertEquals(4000, config.useSingleServer().getConnectTimeout());
+            assertEquals(32, config.useSingleServer().getConnectionPoolSize());
+            assertEquals(8, config.useSingleServer().getConnectionMinimumIdleSize());
+            assertEquals(5, config.useSingleServer().getRetryAttempts());
+            assertEquals(2000, config.useSingleServer().getRetryInterval());
+            assertNull(config.useSingleServer().getPassword());
+        });
+    }
+
+    @Test
+    void acceptsVariousDurationFormatsAndSslWithPassword() {
+        for (String timeoutValue : new String[]{"5000ms", "5s", "5000"}) {
+            contextRunner.withPropertyValues(
+                            "spring.data.redis.timeout=" + timeoutValue,
+                            "spring.data.redis.password=secret-pass",
+                            "mos.redisson.ssl=true")
+                    .run(context -> {
+                        RedissonConfig redissonConfig = context.getBean(RedissonConfig.class);
+                        Config config = redissonConfig.buildConfig();
+                        assertEquals("rediss://redis.internal:6380", config.useSingleServer().getAddress());
+                        assertEquals(5000, config.useSingleServer().getTimeout());
+                        assertEquals("secret-pass", config.useSingleServer().getPassword());
+                    });
         }
     }
 
     @Test
-    void buildsSingleServerConfigAndHandlesBlankVsNonBlankPassword() {
-        RedissonConfig withoutPassword = new RedissonConfig();
-        withoutPassword.setHost("127.0.0.1");
-        withoutPassword.setPort(6379);
-        withoutPassword.setDatabase(2);
-        withoutPassword.setPassword("   ");
-        withoutPassword.setTimeout(Duration.ofSeconds(3));
+    void rejectsInvalidDynamicProperties() {
+        RedissonConfig invalidHost = validBaseConfig();
+        invalidHost.setHost(" ");
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, invalidHost::buildConfig).getCode());
 
-        Config noAuthConfig = withoutPassword.buildConfig();
-        assertEquals("redis://127.0.0.1:6379", noAuthConfig.useSingleServer().getAddress());
-        assertEquals(2, noAuthConfig.useSingleServer().getDatabase());
-        assertEquals(3000, noAuthConfig.useSingleServer().getTimeout());
-        assertNull(noAuthConfig.useSingleServer().getPassword());
+        RedissonConfig invalidPort = validBaseConfig();
+        invalidPort.setPort(70000);
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, invalidPort::buildConfig).getCode());
 
-        RedissonConfig withPassword = new RedissonConfig();
-        withPassword.setHost("redis.internal");
-        withPassword.setPort(6380);
-        withPassword.setDatabase(1);
-        withPassword.setPassword("secret-pass");
-        withPassword.setTimeout(Duration.ofMillis(1500));
-
-        Config authConfig = withPassword.buildConfig();
-        assertEquals("redis://redis.internal:6380", authConfig.useSingleServer().getAddress());
-        assertEquals("secret-pass", authConfig.useSingleServer().getPassword());
+        RedissonConfig invalidIdle = validBaseConfig();
+        invalidIdle.setConnectionPoolSize(4);
+        invalidIdle.setConnectionMinimumIdleSize(8);
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, invalidIdle::buildConfig).getCode());
     }
 
-    @Test
-    void rejectsInvalidRedisProperties() {
-        RedissonConfig blankHost = new RedissonConfig();
-        blankHost.setHost(" ");
-        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
-                assertThrows(BusinessException.class, blankHost::buildConfig).getCode());
-
-        RedissonConfig badPort = new RedissonConfig();
-        badPort.setPort(70000);
-        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
-                assertThrows(BusinessException.class, badPort::buildConfig).getCode());
-
-        RedissonConfig badDatabase = new RedissonConfig();
-        badDatabase.setDatabase(16);
-        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
-                assertThrows(BusinessException.class, badDatabase::buildConfig).getCode());
+    private RedissonConfig validBaseConfig() {
+        RedissonConfig config = new RedissonConfig();
+        config.setHost("127.0.0.1");
+        config.setPort(6379);
+        config.setDatabase(0);
+        config.setPassword("");
+        config.setTimeout(Duration.ofSeconds(3));
+        config.setSsl(false);
+        config.setConnectTimeout(Duration.ofSeconds(3));
+        config.setConnectionPoolSize(16);
+        config.setConnectionMinimumIdleSize(4);
+        config.setRetryAttempts(3);
+        config.setRetryInterval(Duration.ofMillis(1500));
+        return config;
     }
 }

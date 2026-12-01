@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.RedisConstants;
 import com.mos.common.ThrowUtils;
 import com.mos.infra.IdGenerator;
 import com.mos.infra.RateLimiter;
@@ -26,7 +27,6 @@ import com.mos.user.service.VerificationCodeService;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.Locale;
 
 /**
@@ -35,9 +35,7 @@ import java.util.Locale;
 @Service
 public class UserServiceImpl implements UserService {
 
-    public static final String LOGIN_FAIL_KEY_PREFIX = "mos:login:fail:";
     private static final int MAX_LOGIN_FAILURES = 5;
-    private static final Duration LOGIN_FAIL_WINDOW = Duration.ofMinutes(15);
     private static final String LOGIN_ERROR_MSG = "账号或密码错误";
 
     private final UserMapper userMapper;
@@ -101,7 +99,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public AuthVO loginByPassword(LoginPasswordRequest req) {
         String account = normalizeAccount(req.getAccount());
-        String failKey = LOGIN_FAIL_KEY_PREFIX + account;
+        String failKey = RedisConstants.LOGIN_FAIL_KEY_PREFIX + account;
         checkLoginRateLimit(failKey);
 
         User user = findByAccount(account);
@@ -206,7 +204,7 @@ public class UserServiceImpl implements UserService {
     }
 
     private void recordLoginFailure(String failKey) {
-        rateLimiter.incrementAndGet(failKey, LOGIN_FAIL_WINDOW);
+        rateLimiter.incrementAndGet(failKey, RedisConstants.LOGIN_FAIL_TTL);
     }
 
     private String normalizeEmail(String rawEmail) {

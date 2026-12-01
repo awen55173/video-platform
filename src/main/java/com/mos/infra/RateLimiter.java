@@ -1,5 +1,7 @@
 package com.mos.infra;
 
+import com.mos.common.RedisConstants;
+
 import java.time.Duration;
 
 /**
@@ -23,9 +25,9 @@ public interface RateLimiter {
     void checkWindowLimit(String keyPrefix, Duration window, Duration ttl, long maxRequests, String message);
 
     /**
-     * 使用默认冗余过期时间（window + 20s）检查时间窗口限流
+     * 使用默认冗余过期时间（window + RATE_LIMIT_TTL_BUFFER）检查时间窗口限流
      */
     default void checkWindowLimit(String keyPrefix, Duration window, long maxRequests, String message) {
-        checkWindowLimit(keyPrefix, window, window == null ? null : window.plusSeconds(20), maxRequests, message);
+        checkWindowLimit(keyPrefix, window, window == null ? null : window.plus(RedisConstants.RATE_LIMIT_TTL_BUFFER), maxRequests, message);
     }
 }

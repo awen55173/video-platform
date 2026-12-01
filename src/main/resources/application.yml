@@ -19,7 +19,7 @@ spring:
       port: ${REDIS_PORT:6379}
       database: ${REDIS_DATABASE:0}
       password: ${REDIS_PASSWORD}
-      timeout: 3s
+      timeout: ${MOS_REDIS_TIMEOUT:3s}
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -48,3 +48,11 @@ mos:
     secret-base64: ${JWT_SECRET_BASE64}
     # 失效时间，单位秒，默认7天
     ttl-seconds: ${MOS_JWT_TTL_SECONDS:604800}
+  redisson:
+    enabled: ${MOS_REDISSON_ENABLED:true}
+    ssl: ${MOS_REDISSON_SSL:false}
+    connect-timeout: ${MOS_REDISSON_CONNECT_TIMEOUT:3s}
+    connection-pool-size: ${MOS_REDISSON_POOL_SIZE:16}
+    connection-minimum-idle-size: ${MOS_REDISSON_MIN_IDLE:4}
+    retry-attempts: ${MOS_REDISSON_RETRY_ATTEMPTS:3}
+    retry-interval: ${MOS_REDISSON_RETRY_INTERVAL:1500ms}

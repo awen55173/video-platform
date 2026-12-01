@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.common.RedisConstants;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -14,7 +15,6 @@ import java.util.Optional;
 @Component
 public class SessionAuthentication {
 
-    public static final String SESSION_KEY_PREFIX = "mos:session:user:";
     private static final String BEARER_PREFIX = "Bearer ";
     private static final int MAX_HEADER_LENGTH = JwtUtil.MAX_TOKEN_LENGTH + BEARER_PREFIX.length() + 16;
 
@@ -77,6 +77,6 @@ public class SessionAuthentication {
     }
 
     private String sessionKey(long userId) {
-        return SESSION_KEY_PREFIX + userId;
+        return RedisConstants.SESSION_USER_KEY_PREFIX + userId;
     }
 }

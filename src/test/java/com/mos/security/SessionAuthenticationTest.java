@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.common.RedisConstants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,9 +46,9 @@ class SessionAuthenticationTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         String token = sessionAuthentication.createSession(100001L);
 
-        verify(valueOperations).set("mos:session:user:100001", token, Duration.ofSeconds(3600));
+        verify(valueOperations).set(RedisConstants.SESSION_USER_KEY_PREFIX + "100001", token, Duration.ofSeconds(3600));
 
-        when(valueOperations.get("mos:session:user:100001")).thenReturn(token);
+        when(valueOperations.get(RedisConstants.SESSION_USER_KEY_PREFIX + "100001")).thenReturn(token);
         assertEquals(Optional.of(100001L), sessionAuthentication.authenticate("Bearer " + token));
         assertEquals(Optional.of(100001L), sessionAuthentication.authenticate("bearer " + token));
     }

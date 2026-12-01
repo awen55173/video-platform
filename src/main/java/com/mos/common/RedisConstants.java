@@ -1,0 +1,32 @@
+package com.mos.common;
+
+import java.time.Duration;
+
+/**
+ * 全局 Redis 键前缀与过期时间常量
+ */
+public final class RedisConstants {
+
+    // ===== 会话认证 =====
+    public static final String SESSION_USER_KEY_PREFIX = "mos:session:user:";
+    public static final Duration SESSION_DEFAULT_TTL = Duration.ofDays(7);
+
+    // ===== 邮箱验证码与防刷 =====
+    public static final String VERIFY_CODE_KEY_PREFIX = "mos:code:";
+    public static final String VERIFY_CODE_COOLDOWN_KEY_PREFIX = "mos:code:cooldown:";
+    public static final String VERIFY_CODE_DAILY_KEY_PREFIX = "mos:code:daily:";
+    public static final String VERIFY_CODE_FAIL_KEY_PREFIX = "mos:code:fail:";
+    public static final Duration VERIFY_CODE_TTL = Duration.ofMinutes(5);
+    public static final Duration VERIFY_CODE_COOLDOWN_TTL = Duration.ofSeconds(60);
+    public static final Duration VERIFY_CODE_DAILY_TTL = Duration.ofDays(1);
+
+    // ===== 登录限流 =====
+    public static final String LOGIN_FAIL_KEY_PREFIX = "mos:login:fail:";
+    public static final Duration LOGIN_FAIL_TTL = Duration.ofMinutes(15);
+
+    // ===== 通用限流器 =====
+    public static final Duration RATE_LIMIT_TTL_BUFFER = Duration.ofSeconds(20);
+
+    private RedisConstants() {
+    }
+}

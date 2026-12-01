@@ -2,6 +2,7 @@ package com.mos.user.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.RedisConstants;
 import com.mos.common.TimeConstants;
 import com.mos.infra.MailSender;
 import com.mos.infra.RateLimiter;
@@ -141,7 +142,7 @@ class VerificationCodeServiceTest {
     @Test
     void shouldInvalidateCodeAfterFiveFailedAttempts() {
         verificationCodeService.sendCode("brute@mos.local");
-        String codeKey = VerificationCodeServiceImpl.CODE_KEY_PREFIX + "brute@mos.local";
+        String codeKey = RedisConstants.VERIFY_CODE_KEY_PREFIX + "brute@mos.local";
         String realCode = store.get(codeKey);
         String wrongCode = "000000".equals(realCode) ? "111111" : "000000";
 
@@ -164,7 +165,7 @@ class VerificationCodeServiceTest {
 
     @Test
     void shouldRejectConcurrentReplayWhenCodeAlreadyConsumedBetweenGetAndDelete() {
-        String codeKey = VerificationCodeServiceImpl.CODE_KEY_PREFIX + "race@mos.local";
+        String codeKey = RedisConstants.VERIFY_CODE_KEY_PREFIX + "race@mos.local";
         when(valueOperations.get(codeKey)).thenReturn("123456");
         when(redisTemplate.delete(codeKey)).thenReturn(false);
 
@@ -181,16 +182,16 @@ class VerificationCodeServiceTest {
         currentInstant.set(Instant.parse("2026-12-01T15:59:59Z"));
         verificationCodeService.sendCode("tz@mos.local");
         verify(rateLimiter).incrementAndGet(
-                eq(VerificationCodeServiceImpl.DAILY_KEY_PREFIX + "20261201:tz@mos.local"),
-                eq(Duration.ofDays(1))
+                eq(RedisConstants.VERIFY_CODE_DAILY_KEY_PREFIX + "20261201:tz@mos.local"),
+                eq(RedisConstants.VERIFY_CODE_DAILY_TTL)
         );
 
-        store.remove(VerificationCodeServiceImpl.COOLDOWN_KEY_PREFIX + "tz@mos.local");
+        store.remove(RedisConstants.VERIFY_CODE_COOLDOWN_KEY_PREFIX + "tz@mos.local");
         currentInstant.set(Instant.parse("2026-12-01T16:00:00Z"));
         verificationCodeService.sendCode("tz@mos.local");
         verify(rateLimiter).incrementAndGet(
-                eq(VerificationCodeServiceImpl.DAILY_KEY_PREFIX + "20261202:tz@mos.local"),
-                eq(Duration.ofDays(1))
+                eq(RedisConstants.VERIFY_CODE_DAILY_KEY_PREFIX + "20261202:tz@mos.local"),
+                eq(RedisConstants.VERIFY_CODE_DAILY_TTL)
         );
     }
 }

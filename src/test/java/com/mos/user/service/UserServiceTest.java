@@ -2,6 +2,7 @@ package com.mos.user.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.RedisConstants;
 import com.mos.infra.IdGenerator;
 import com.mos.infra.RateLimiter;
 import com.mos.security.CurrentUser;
@@ -152,16 +153,17 @@ class UserServiceTest {
         req.setAccount("unknown@mos.local");
         req.setPassword("wrong");
 
-        when(valueOperations.get("mos:login:fail:unknown@mos.local")).thenReturn(null);
+        when(valueOperations.get(RedisConstants.LOGIN_FAIL_KEY_PREFIX + "unknown@mos.local")).thenReturn(null);
         when(userMapper.selectOne(any())).thenReturn(null);
-        when(rateLimiter.incrementAndGet("mos:login:fail:unknown@mos.local", Duration.ofMinutes(15))).thenReturn(1L);
+        when(rateLimiter.incrementAndGet(RedisConstants.LOGIN_FAIL_KEY_PREFIX + "unknown@mos.local", RedisConstants.LOGIN_FAIL_TTL))
+                .thenReturn(1L);
 
         BusinessException ex = assertThrows(BusinessException.class, () -> userService.loginByPassword(req));
         assertEquals(ErrorCode.PARAMS_ERROR.getCode(), ex.getCode());
         assertEquals("账号或密码错误", ex.getMessage());
-        verify(rateLimiter).incrementAndGet("mos:login:fail:unknown@mos.local", Duration.ofMinutes(15));
+        verify(rateLimiter).incrementAndGet(RedisConstants.LOGIN_FAIL_KEY_PREFIX + "unknown@mos.local", RedisConstants.LOGIN_FAIL_TTL);
 
-        when(valueOperations.get("mos:login:fail:unknown@mos.local")).thenReturn("5");
+        when(valueOperations.get(RedisConstants.LOGIN_FAIL_KEY_PREFIX + "unknown@mos.local")).thenReturn("5");
         BusinessException limited = assertThrows(BusinessException.class, () -> userService.loginByPassword(req));
         assertEquals(ErrorCode.TOO_MANY_REQUESTS.getCode(), limited.getCode());
     }
@@ -191,7 +193,7 @@ class UserServiceTest {
         pwdReq.setPassword("Secret@123");
         AuthVO pwdAuth = userService.loginByPassword(pwdReq);
         assertEquals("jwt-token-2", pwdAuth.getToken());
-        verify(redisTemplate).delete("mos:login:fail:alice@mos.local");
+        verify(redisTemplate).delete(RedisConstants.LOGIN_FAIL_KEY_PREFIX + "alice@mos.local");
 
         LoginCodeRequest codeReq = new LoginCodeRequest();
         codeReq.setEmail("Alice@Mos.Local");

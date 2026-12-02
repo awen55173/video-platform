@@ -1,0 +1,66 @@
+package com.mos.config;
+
+import com.mos.common.ErrorCode;
+import com.mos.common.ThrowUtils;
+import lombok.Data;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Netty WebSocket 弹幕网关配置（所有参数均从配置文件动态注入）
+ */
+@Data
+@Configuration
+public class NettyDanmakuConfig {
+
+    @Value("${mos.danmaku.netty.host}")
+    private String host;
+
+    @Value("${mos.danmaku.netty.port}")
+    private Integer port;
+
+    @Value("${mos.danmaku.netty.websocket-path}")
+    private String websocketPath;
+
+    @Value("${mos.danmaku.netty.boss-threads}")
+    private Integer bossThreads;
+
+    @Value("${mos.danmaku.netty.worker-threads}")
+    private Integer workerThreads;
+
+    @Value("${mos.danmaku.netty.max-http-content-length}")
+    private Integer maxHttpContentLength;
+
+    @Value("${mos.danmaku.netty.max-frame-payload-length}")
+    private Integer maxFramePayloadLength;
+
+    @Value("${mos.danmaku.netty.shutdown-quiet-period-seconds}")
+    private Integer shutdownQuietPeriodSeconds;
+
+    @Value("${mos.danmaku.netty.shutdown-timeout-seconds}")
+    private Integer shutdownTimeoutSeconds;
+
+    /**
+     * 校验 Netty 网关配置合法性
+     */
+    public void validateProperties() {
+        ThrowUtils.throwIf(host == null || host.isBlank(),
+                ErrorCode.PARAMS_ERROR, "Netty 监听主机未配置");
+        ThrowUtils.throwIf(port == null || port < 0 || port > 65535,
+                ErrorCode.PARAMS_ERROR, "Netty 监听端口配置非法");
+        ThrowUtils.throwIf(websocketPath == null || websocketPath.isBlank() || !websocketPath.trim().startsWith("/"),
+                ErrorCode.PARAMS_ERROR, "WebSocket 路径必须以 / 开头");
+        ThrowUtils.throwIf(bossThreads == null || bossThreads < 1,
+                ErrorCode.PARAMS_ERROR, "Netty boss 线程数必须大于等于 1");
+        ThrowUtils.throwIf(workerThreads == null || workerThreads < 0,
+                ErrorCode.PARAMS_ERROR, "Netty worker 线程数不能为负数");
+        ThrowUtils.throwIf(maxHttpContentLength == null || maxHttpContentLength < 1024,
+                ErrorCode.PARAMS_ERROR, "HTTP 聚合最大字节数不能小于 1024");
+        ThrowUtils.throwIf(maxFramePayloadLength == null || maxFramePayloadLength < 1024,
+                ErrorCode.PARAMS_ERROR, "WebSocket 单帧最大字节数不能小于 1024");
+        ThrowUtils.throwIf(shutdownQuietPeriodSeconds == null || shutdownQuietPeriodSeconds < 0,
+                ErrorCode.PARAMS_ERROR, "优雅关闭静默期不能为负数");
+        ThrowUtils.throwIf(shutdownTimeoutSeconds == null || shutdownTimeoutSeconds < 1,
+                ErrorCode.PARAMS_ERROR, "优雅关闭超时时间必须至少为 1 秒");
+    }
+}

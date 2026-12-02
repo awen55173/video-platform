@@ -82,3 +82,15 @@ mos:
     enabled: ${MOS_SCHEDULING_ENABLED:true}
   upload:
     cleanup-interval-ms: ${MOS_UPLOAD_CLEANUP_INTERVAL_MS:60000}
+  danmaku:
+    netty:
+      enabled: ${MOS_DANMAKU_NETTY_ENABLED:true}
+      host: ${MOS_DANMAKU_NETTY_HOST:0.0.0.0}
+      port: ${MOS_DANMAKU_NETTY_PORT:9101}
+      websocket-path: ${MOS_DANMAKU_WS_PATH:/ws/bulletScreen}
+      boss-threads: ${MOS_DANMAKU_BOSS_THREADS:1}
+      worker-threads: ${MOS_DANMAKU_WORKER_THREADS:0}
+      max-http-content-length: ${MOS_DANMAKU_MAX_HTTP_CONTENT_LENGTH:65536}
+      max-frame-payload-length: ${MOS_DANMAKU_MAX_FRAME_PAYLOAD_LENGTH:16384}
+      shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
+      shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}

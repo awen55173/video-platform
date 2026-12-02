@@ -1,0 +1,219 @@
+package com.mos.upload.service.impl;
+
+import com.mos.common.BusinessException;
+import com.mos.common.ErrorCode;
+import com.mos.common.ThrowUtils;
+import com.mos.config.MinioConfig;
+import com.mos.upload.UploadPolicy;
+import com.mos.upload.model.vo.PresignedChunkUploadVO;
+import com.mos.upload.model.vo.UploadedChunkInfo;
+import com.mos.upload.service.UploadObjects;
+import io.minio.BucketExistsArgs;
+import io.minio.ListObjectsArgs;
+import io.minio.MakeBucketArgs;
+import io.minio.MinioClient;
+import io.minio.PostPolicy;
+import io.minio.RemoveObjectArgs;
+import io.minio.Result;
+import io.minio.messages.Item;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
+
+/**
+ * 基于 MinIO 的上传对象存储实现
+ */
+@Slf4j
+@Service
+@ConditionalOnProperty(prefix = "mos.minio", name = "enabled", havingValue = "true", matchIfMissing = true)
+public class MinioUploadObjects implements UploadObjects {
+
+    private final MinioClient minioClient;
+    private final MinioClient minioUploadClient;
+    private final MinioConfig minioConfig;
+    private final Clock clock;
+
+    public MinioUploadObjects(
+            @Qualifier("minioClient") MinioClient minioClient,
+            @Qualifier("minioUploadClient") MinioClient minioUploadClient,
+            MinioConfig minioConfig,
+            Clock clock) {
+        this.minioClient = minioClient;
+        this.minioUploadClient = minioUploadClient;
+        this.minioConfig = minioConfig;
+        this.clock = clock;
+    }
+
+    @Override
+    public void ensureBucketExists() {
+        String bucket = requireBucket();
+        try {
+            boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
+            if (!exists) {
+                minioClient.makeBucket(MakeBucketArgs.builder()
+                        .bucket(bucket)
+                        .region(minioConfig.getRegion().trim())
+                        .build());
+                log.info("Created MinIO bucket {}", bucket);
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to ensure MinIO bucket {}", bucket, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "检查或创建对象存储桶失败");
+        }
+    }
+
+    @Override
+    public PresignedChunkUploadVO signChunk(String uploadId, int chunkIndex, long expectedSize) {
+        ThrowUtils.throwIf(expectedSize < 1 || expectedSize > UploadPolicy.CHUNK_SIZE_BYTES,
+                ErrorCode.PARAMS_ERROR, "分片预期大小非法");
+        String objectKey = UploadPolicy.chunkObjectKey(uploadId, chunkIndex);
+        String bucket = requireBucket();
+        Instant expiresAt = clock.instant().plus(UploadPolicy.PRESIGN_TTL);
+        ZonedDateTime expiration = expiresAt.atZone(ZoneOffset.UTC);
+
+        try {
+            PostPolicy policy = new PostPolicy(bucket, expiration);
+            policy.addEqualsCondition("key", objectKey);
+            policy.addContentLengthRangeCondition(expectedSize, expectedSize);
+
+            Map<String, String> signedFields = minioUploadClient.getPresignedPostFormData(policy);
+            Map<String, String> formFields = new LinkedHashMap<>();
+            formFields.put("key", objectKey);
+            if (signedFields != null) {
+                formFields.putAll(signedFields);
+            }
+            formFields.put("key", objectKey);
+
+            String targetUrl = buildUploadTargetUrl(minioConfig.getUploadUrl(), bucket);
+            return new PresignedChunkUploadVO(
+                    chunkIndex,
+                    expectedSize,
+                    targetUrl,
+                    objectKey,
+                    Collections.unmodifiableMap(formFields),
+                    expiresAt
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to sign chunk upload policy for uploadId={}, chunkIndex={}", uploadId, chunkIndex, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "生成分片直传签名失败");
+        }
+    }
+
+    @Override
+    public List<PresignedChunkUploadVO> signChunkBatch(String uploadId, long fileSizeBytes, int offset, Integer limit) {
+        int totalChunks = UploadPolicy.chunkCount(fileSizeBytes);
+        UploadPolicy.ChunkRange range = UploadPolicy.resolveUrlBatchRange(totalChunks, offset, limit);
+        if (range.isEmpty()) {
+            return List.of();
+        }
+        List<PresignedChunkUploadVO> result = new ArrayList<>(range.size());
+        for (int index = range.startIndex(); index < range.endExclusive(); index++) {
+            long expectedSize = UploadPolicy.expectedChunkSize(fileSizeBytes, index);
+            result.add(signChunk(uploadId, index, expectedSize));
+        }
+        return List.copyOf(result);
+    }
+
+    @Override
+    public List<UploadedChunkInfo> listChunks(String uploadId) {
+        String prefix = UploadPolicy.chunkPrefix(uploadId);
+        String bucket = requireBucket();
+        List<UploadedChunkInfo> chunks = new ArrayList<>();
+        try {
+            Iterable<Result<Item>> results = minioClient.listObjects(
+                    ListObjectsArgs.builder()
+                            .bucket(bucket)
+                            .prefix(prefix)
+                            .recursive(true)
+                            .build()
+            );
+            for (Result<Item> result : results) {
+                Item item = result.get();
+                if (item == null || item.isDir()) {
+                    continue;
+                }
+                OptionalInt chunkIndex = UploadPolicy.parseChunkIndex(uploadId, item.objectName());
+                if (chunkIndex.isEmpty()) {
+                    continue;
+                }
+                chunks.add(new UploadedChunkInfo(
+                        chunkIndex.getAsInt(),
+                        item.objectName(),
+                        item.size(),
+                        stripQuotes(item.etag())
+                ));
+            }
+            chunks.sort(Comparator.comparingInt(UploadedChunkInfo::chunkIndex));
+            return List.copyOf(chunks);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to list uploaded chunks for uploadId={}", uploadId, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "查询已上传分片失败");
+        }
+    }
+
+    @Override
+    public void removeObject(String objectKey) {
+        ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象键不能为空");
+        String trimmedKey = objectKey.trim();
+        String bucket = requireBucket();
+        try {
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(trimmedKey)
+                            .build()
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to remove object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "删除存储对象失败");
+        }
+    }
+
+    private String requireBucket() {
+        String bucket = minioConfig.getBucket();
+        ThrowUtils.throwIf(bucket == null || bucket.isBlank(), ErrorCode.PARAMS_ERROR, "MinIO Bucket 未配置");
+        return bucket.trim();
+    }
+
+    private String buildUploadTargetUrl(String uploadUrl, String bucket) {
+        ThrowUtils.throwIf(uploadUrl == null || uploadUrl.isBlank(), ErrorCode.PARAMS_ERROR, "MinIO 直传地址未配置");
+        String base = uploadUrl.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        return base + "/" + bucket;
+    }
+
+    private String stripQuotes(String etag) {
+        if (etag == null) {
+            return "";
+        }
+        String trimmed = etag.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return trimmed.substring(1, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+}

@@ -71,6 +71,7 @@ class UploadCleanupServiceTest {
         when(uploadObjects.listChunks("u-ok")).thenReturn(List.of(
                 new UploadedChunkInfo(0, "uploads/u-ok/chunks/0", 1024L, "e1")
         ));
+        when(uploadObjects.listObjectKeysByPrefix("upload_u-ok_")).thenReturn(List.of("upload_u-ok_1.mp4"));
         when(videoMapper.exists(any())).thenReturn(false);
         when(uploadSessionMapper.update(isNull(), any())).thenReturn(1);
 

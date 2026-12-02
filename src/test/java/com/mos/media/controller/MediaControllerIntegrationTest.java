@@ -44,6 +44,7 @@ class MediaControllerIntegrationTest {
 
     private byte[] sampleVideoBytes;
     private byte[] sampleCoverBytes;
+    private byte[] sampleWebpBytes;
     private byte[] sampleAvatarBytes;
 
     @BeforeEach
@@ -91,10 +92,12 @@ class MediaControllerIntegrationTest {
             sampleVideoBytes[i] = (byte) i;
         }
         sampleCoverBytes = createPng(640, 360);
+        sampleWebpBytes = new byte[]{'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P', 0x56, 0x50, 0x38, 0x20};
         sampleAvatarBytes = createPng(200, 200);
 
         inMemoryUploadObjects.putObject("pub_video_1.mp4", sampleVideoBytes, "video/mp4");
         inMemoryUploadObjects.putObject("pub_cover_1.png", sampleCoverBytes, "image/png");
+        inMemoryUploadObjects.putObject("pub_cover_2.webp", sampleWebpBytes, "image/webp");
         inMemoryUploadObjects.putObject("avatar_100001.png", sampleAvatarBytes, "image/png");
         inMemoryUploadObjects.putObject("draft_video_2.mp4", sampleVideoBytes, "video/mp4");
         inMemoryUploadObjects.putObject("unreferenced.mp4", sampleVideoBytes, "video/mp4");
@@ -106,7 +109,8 @@ class MediaControllerIntegrationTest {
         jdbcTemplate.update("""
                 INSERT INTO video (video_id, user_id, category_id, title, cover_url, file_url, status, is_delete)
                 VALUES (200001, 100001, 7, '已发布视频', '/media/pub_cover_1.png', '/media/pub_video_1.mp4', 2, 0),
-                       (200002, 100001, 7, '待审核视频', '', '/media/draft_video_2.mp4', 1, 0)
+                       (200002, 100001, 7, '待审核视频', '', '/media/draft_video_2.mp4', 1, 0),
+                       (200003, 100001, 7, 'WebP封面视频', '/media/pub_cover_2.webp', '/media/pub_video_1.mp4', 2, 0)
                 """);
     }
 
@@ -184,6 +188,15 @@ class MediaControllerIntegrationTest {
         MvcResult videoWithWidth = executeMediaRequest(get("/media/pub_video_1.mp4").param("w", "160"));
         assertEquals(400, videoWithWidth.getResponse().getStatus());
         assertEquals("no-store", videoWithWidth.getResponse().getHeader(HttpHeaders.CACHE_CONTROL));
+
+        MvcResult webpWithWidth = executeMediaRequest(get("/media/pub_cover_2.webp").param("w", "320"));
+        assertEquals(200, webpWithWidth.getResponse().getStatus());
+        assertEquals("image/webp", webpWithWidth.getResponse().getContentType());
+        assertArrayEquals(sampleWebpBytes, webpWithWidth.getResponse().getContentAsByteArray());
+
+        MvcResult webpInvalidWidth = executeMediaRequest(get("/media/pub_cover_2.webp").param("w", "999"));
+        assertEquals(400, webpInvalidWidth.getResponse().getStatus());
+        assertEquals("no-store", webpInvalidWidth.getResponse().getHeader(HttpHeaders.CACHE_CONTROL));
     }
 
     @Test

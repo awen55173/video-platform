@@ -106,9 +106,9 @@ public class VideoSubmitServiceImpl implements VideoSubmitService {
 
         CoverPayload coverPayload = readAndValidateCover(cover);
 
-        // 事务外预检：在上传封面到对象存储前先拦截不存在分区或无归属的视频文件
+        // 事务外预检：在上传封面到对象存储前先拦截不存在分区、无归属或已被清理的视频文件
         requireValidCategory(categoryId);
-        requireOwnedCompletedUpload(userId, fileUrl);
+        requireOwnedCompletedUpload(userId, fileUrl, false);
 
         String coverObjectName = null;
         String coverUrl = "";
@@ -125,7 +125,7 @@ public class VideoSubmitServiceImpl implements VideoSubmitService {
         try {
             VideoSubmitVO result = transactionOperations.execute(status -> {
                 requireValidCategory(categoryId);
-                requireOwnedCompletedUpload(userId, fileUrl);
+                requireOwnedCompletedUpload(userId, fileUrl, true);
 
                 LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
                 long videoId = idGenerator.nextId();
@@ -195,13 +195,21 @@ public class VideoSubmitServiceImpl implements VideoSubmitService {
         ThrowUtils.throwIf(category == null, ErrorCode.PARAMS_ERROR, "视频分区不存在");
     }
 
-    private void requireOwnedCompletedUpload(long userId, String fileUrl) {
-        boolean ownedCompleted = uploadSessionMapper.exists(
-                new LambdaQueryWrapper<UploadSession>()
-                        .eq(UploadSession::getOwnerId, userId)
-                        .eq(UploadSession::getFileUrl, fileUrl)
-                        .eq(UploadSession::getStatus, UploadStatus.COMPLETE.name())
-        );
+    private void requireOwnedCompletedUpload(long userId, String fileUrl, boolean forUpdate) {
+        LambdaQueryWrapper<UploadSession> wrapper = new LambdaQueryWrapper<UploadSession>()
+                .eq(UploadSession::getOwnerId, userId)
+                .eq(UploadSession::getFileUrl, fileUrl)
+                .eq(UploadSession::getStatus, UploadStatus.COMPLETE.name())
+                .isNull(UploadSession::getCleanedAt);
+        boolean ownedCompleted;
+        if (forUpdate) {
+            // 事务内对目标会话行加排他锁，防止与后台清理任务并发删掉仍待投稿的文件
+            UploadSession locked = uploadSessionMapper.selectOne(
+                    wrapper.select(UploadSession::getUploadId).last("LIMIT 1 FOR UPDATE"));
+            ownedCompleted = locked != null;
+        } else {
+            ownedCompleted = uploadSessionMapper.exists(wrapper);
+        }
         ThrowUtils.throwIf(!ownedCompleted, ErrorCode.NO_AUTH_ERROR, "无权使用该视频文件或文件尚未合并完成");
     }
 

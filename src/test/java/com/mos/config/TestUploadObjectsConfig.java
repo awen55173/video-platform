@@ -118,6 +118,21 @@ public class TestUploadObjectsConfig {
         }
 
         @Override
+        public List<String> listObjectKeysByPrefix(String prefix) {
+            ThrowUtils.throwIf(prefix == null || prefix.isBlank(),
+                    ErrorCode.PARAMS_ERROR, "对象前缀不能为空");
+            String trimmedPrefix = prefix.trim();
+            List<String> keys = new ArrayList<>();
+            for (String key : objects.keySet()) {
+                if (key.startsWith(trimmedPrefix)) {
+                    keys.add(key);
+                }
+            }
+            keys.sort(String::compareTo);
+            return List.copyOf(keys);
+        }
+
+        @Override
         public void compose(String targetObjectKey, List<UploadedChunkInfo> chunks, String contentType) {
             ThrowUtils.throwIf(targetObjectKey == null || targetObjectKey.isBlank(),
                     ErrorCode.PARAMS_ERROR, "合并目标对象键不能为空");

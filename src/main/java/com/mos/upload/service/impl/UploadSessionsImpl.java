@@ -167,6 +167,9 @@ public class UploadSessionsImpl implements UploadSessions {
         List<UploadedChunkInfo> existing = uploadObjects.listChunks(session.getUploadId());
         List<Integer> uploadedChunks = new ArrayList<>(existing.size());
         for (UploadedChunkInfo chunk : existing) {
+            if (chunk.chunkIndex() < 0 || chunk.chunkIndex() >= totalChunks) {
+                continue;
+            }
             long expected = UploadPolicy.expectedChunkSize(session.getSizeBytes(), chunk.chunkIndex());
             if (chunk.sizeBytes() == expected) {
                 uploadedChunks.add(chunk.chunkIndex());
@@ -209,15 +212,10 @@ public class UploadSessionsImpl implements UploadSessions {
         }
 
         // 阶段 3：短事务校验栅栏号与租约仍有效后落库 COMPLETE 与 file 表
+        // 注意：若提交阶段抛出不确定异常（如 DB 提交后断网），绝不立刻删除目标对象，由后台按前缀兜底清理
         String fileUrl = UploadPolicy.mediaUrl(targetObjectName);
-        boolean committed;
-        try {
-            committed = Boolean.TRUE.equals(transactionOperations.execute(
-                    status -> finalizeMerge(session, fence, fileUrl)));
-        } catch (RuntimeException ex) {
-            removeObjectQuietly(targetObjectName);
-            throw ex;
-        }
+        boolean committed = Boolean.TRUE.equals(transactionOperations.execute(
+                status -> finalizeMerge(session, fence, fileUrl)));
 
         if (!committed) {
             removeObjectQuietly(targetObjectName);

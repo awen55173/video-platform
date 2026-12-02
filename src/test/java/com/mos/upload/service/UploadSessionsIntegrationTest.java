@@ -167,6 +167,8 @@ class UploadSessionsIntegrationTest {
         byte[] badChunk1 = new byte[128];
         inMemoryUploadObjects.putChunk(session.uploadId(), 0, chunk0);
         inMemoryUploadObjects.putChunk(session.uploadId(), 1, badChunk1);
+        // 越界分片序号（>= totalChunks）应被安全忽略，不导致 /progress 抛 400
+        inMemoryUploadObjects.putChunk(session.uploadId(), 5, new byte[64]);
 
         UploadProgressVO partial = uploadSessions.getProgress(session.uploadId());
         assertEquals(List.of(0), partial.uploadedChunks());

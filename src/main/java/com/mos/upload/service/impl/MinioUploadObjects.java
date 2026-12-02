@@ -56,6 +56,7 @@ public class MinioUploadObjects implements UploadObjects {
     private final MinioClient minioUploadClient;
     private final MinioConfig minioConfig;
     private final Clock clock;
+    private volatile boolean bucketReady;
 
     public MinioUploadObjects(
             @Qualifier("minioClient") MinioClient minioClient,
@@ -70,6 +71,9 @@ public class MinioUploadObjects implements UploadObjects {
 
     @Override
     public void ensureBucketExists() {
+        if (bucketReady) {
+            return;
+        }
         String bucket = requireBucket();
         try {
             boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
@@ -80,6 +84,7 @@ public class MinioUploadObjects implements UploadObjects {
                         .build());
                 log.info("Created MinIO bucket {}", bucket);
             }
+            bucketReady = true;
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -178,6 +183,36 @@ public class MinioUploadObjects implements UploadObjects {
         } catch (Exception ex) {
             log.error("Failed to list uploaded chunks for uploadId={}", uploadId, ex);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "查询已上传分片失败");
+        }
+    }
+
+    @Override
+    public List<String> listObjectKeysByPrefix(String prefix) {
+        ThrowUtils.throwIf(prefix == null || prefix.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象前缀不能为空");
+        String trimmedPrefix = prefix.trim();
+        String bucket = requireBucket();
+        List<String> keys = new ArrayList<>();
+        try {
+            Iterable<Result<Item>> results = minioClient.listObjects(
+                    ListObjectsArgs.builder()
+                            .bucket(bucket)
+                            .prefix(trimmedPrefix)
+                            .recursive(true)
+                            .build()
+            );
+            for (Result<Item> result : results) {
+                Item item = result.get();
+                if (item != null && !item.isDir() && item.objectName() != null) {
+                    keys.add(item.objectName());
+                }
+            }
+            return List.copyOf(keys);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to list objects by prefix={}", trimmedPrefix, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "列举存储对象失败");
         }
     }
 

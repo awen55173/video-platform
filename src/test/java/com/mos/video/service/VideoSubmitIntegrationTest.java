@@ -127,10 +127,11 @@ class VideoSubmitIntegrationTest {
         jdbcTemplate.update("INSERT INTO user_stats (user_id, video_count, is_delete) VALUES (100001, 2, 0)");
         jdbcTemplate.update("INSERT INTO user_stats (user_id, video_count, is_delete) VALUES (100002, 0, 0)");
         jdbcTemplate.update("""
-                INSERT INTO upload_session (upload_id, owner_id, file_hash, size_bytes, file_type, status, fence, file_url, expires_at)
-                VALUES ('u-complete-101', 100001, '00000000000000000000000000000101', 1024, 'mp4', 'COMPLETE', 1, '/media/upload_u-complete-101_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP)),
-                       ('u-uploading-101', 100001, '00000000000000000000000000000102', 2048, 'mp4', 'UPLOADING', 0, '/media/upload_u-uploading-101_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP)),
-                       ('u-complete-102', 100002, '00000000000000000000000000000103', 4096, 'mp4', 'COMPLETE', 1, '/media/upload_u-complete-102_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP))
+                INSERT INTO upload_session (upload_id, owner_id, file_hash, size_bytes, file_type, status, fence, file_url, expires_at, cleaned_at)
+                VALUES ('u-complete-101', 100001, '00000000000000000000000000000101', 1024, 'mp4', 'COMPLETE', 1, '/media/upload_u-complete-101_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP), NULL),
+                       ('u-uploading-101', 100001, '00000000000000000000000000000102', 2048, 'mp4', 'UPLOADING', 0, '/media/upload_u-uploading-101_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP), NULL),
+                       ('u-complete-102', 100002, '00000000000000000000000000000103', 4096, 'mp4', 'COMPLETE', 1, '/media/upload_u-complete-102_1.mp4', TIMESTAMPADD('HOUR', 24, CURRENT_TIMESTAMP), NULL),
+                       ('u-cleaned-101', 100001, '00000000000000000000000000000104', 4096, 'mp4', 'COMPLETE', 1, '/media/upload_u-cleaned-101_1.mp4', TIMESTAMPADD('HOUR', -2, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
                 """);
     }
 
@@ -181,6 +182,10 @@ class VideoSubmitIntegrationTest {
         BusinessException incompleteEx = assertThrows(BusinessException.class,
                 () -> videoSubmitService.submitVideo(submitRequest("/media/upload_u-uploading-101_1.mp4", "未合并视频"), cover));
         assertEquals(ErrorCode.NO_AUTH_ERROR.getCode(), incompleteEx.getCode());
+
+        BusinessException cleanedEx = assertThrows(BusinessException.class,
+                () -> videoSubmitService.submitVideo(submitRequest("/media/upload_u-cleaned-101_1.mp4", "已清理空壳视频"), cover));
+        assertEquals(ErrorCode.NO_AUTH_ERROR.getCode(), cleanedEx.getCode());
 
         assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM video", Integer.class));
         assertEquals(2L, jdbcTemplate.queryForObject("SELECT video_count FROM user_stats WHERE user_id = 100001", Long.class));

@@ -34,6 +34,11 @@ public interface UploadObjects {
     List<UploadedChunkInfo> listChunks(String uploadId);
 
     /**
+     * 按前缀列举对象存储中的非目录对象键
+     */
+    List<String> listObjectKeysByPrefix(String prefix);
+
+    /**
      * 按分片顺序在对象存储中服务端合并为最终对象（可选 ETag 校验）
      */
     void compose(String targetObjectKey, List<UploadedChunkInfo> chunks, String contentType);

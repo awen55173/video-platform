@@ -73,8 +73,8 @@ class MinioUploadObjectsTest {
     }
 
     @Test
-    void ensureBucketExistsCreatesOnlyWhenMissing() throws Exception {
-        when(minioClient.bucketExists(any(BucketExistsArgs.class))).thenReturn(false, true);
+    void ensureBucketExistsCreatesOnlyWhenMissingAndCachesReadyState() throws Exception {
+        when(minioClient.bucketExists(any(BucketExistsArgs.class))).thenReturn(false);
 
         uploadObjects.ensureBucketExists();
         ArgumentCaptor<MakeBucketArgs> makeCaptor = ArgumentCaptor.forClass(MakeBucketArgs.class);
@@ -83,7 +83,8 @@ class MinioUploadObjectsTest {
         assertEquals("us-east-1", makeCaptor.getValue().region());
 
         uploadObjects.ensureBucketExists();
-        // 第二次 bucketExists 返回 true，不应再次 makeBucket
+        // 命中 bucketReady 缓存后，不再向 MinIO 发送 bucketExists 或 makeBucket 请求
+        verify(minioClient).bucketExists(any(BucketExistsArgs.class));
         verify(minioClient).makeBucket(any(MakeBucketArgs.class));
     }
 

@@ -94,13 +94,14 @@ class UploadCleanupIntegrationTest {
         inMemoryUploadObjects.putChunk("u-exp-unreferenced", 0, new byte[128]);
         inMemoryUploadObjects.putObject("upload_u-exp-unreferenced_1.mp4", new byte[128], "video/mp4");
 
-        // 3. 超过宽限期但已被视频（含待审核 status=1）引用的 COMPLETE 会话：清理分片，保留合并产物
-        insertSession("u-exp-referenced", "COMPLETE", "/media/upload_u-exp-referenced_1.mp4", pastCutoff, null);
+        // 3. 超过宽限期但已被视频（含待审核 status=1）引用的 COMPLETE 会话：清理分片与旧 fence 孤儿产物，保留被引用的最终产物
+        insertSession("u-exp-referenced", "COMPLETE", "/media/upload_u-exp-referenced_2.mp4", pastCutoff, null);
         inMemoryUploadObjects.putChunk("u-exp-referenced", 0, new byte[128]);
         inMemoryUploadObjects.putObject("upload_u-exp-referenced_1.mp4", new byte[128], "video/mp4");
+        inMemoryUploadObjects.putObject("upload_u-exp-referenced_2.mp4", new byte[128], "video/mp4");
         jdbcTemplate.update("""
                 INSERT INTO video (video_id, user_id, category_id, title, file_url, status, is_delete)
-                VALUES (200001, 100001, 7, '待审核引用视频', '/media/upload_u-exp-referenced_1.mp4', 1, 0)
+                VALUES (200001, 100001, 7, '待审核引用视频', '/media/upload_u-exp-referenced_2.mp4', 1, 0)
                 """);
 
         // 4. 仍在 30 分钟宽限期内的过期会话：不应被清理
@@ -122,7 +123,8 @@ class UploadCleanupIntegrationTest {
         assertNotNull(cleanedAt("u-exp-unreferenced"));
 
         assertTrue(inMemoryUploadObjects.listChunks("u-exp-referenced").isEmpty());
-        assertTrue(inMemoryUploadObjects.hasObject("upload_u-exp-referenced_1.mp4"));
+        assertFalse(inMemoryUploadObjects.hasObject("upload_u-exp-referenced_1.mp4"));
+        assertTrue(inMemoryUploadObjects.hasObject("upload_u-exp-referenced_2.mp4"));
         assertNotNull(cleanedAt("u-exp-referenced"));
 
         assertEquals(1, inMemoryUploadObjects.listChunks("u-in-grace").size());

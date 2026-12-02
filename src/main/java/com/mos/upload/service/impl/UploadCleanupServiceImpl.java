@@ -80,7 +80,7 @@ public class UploadCleanupServiceImpl implements UploadCleanupService {
                 uploadObjects.removeObject(chunk.objectKey());
             }
 
-            removeUnreferencedMergedObject(session.getFileUrl());
+            removeOrphanMergedObjects(uploadId, session.getFileUrl());
 
             LocalDateTime cleanedNow = utcNow();
             int updated = uploadSessionMapper.update(null,
@@ -97,18 +97,24 @@ public class UploadCleanupServiceImpl implements UploadCleanupService {
         }
     }
 
-    private void removeUnreferencedMergedObject(String fileUrl) {
-        if (fileUrl == null || !fileUrl.startsWith(MEDIA_PREFIX)) {
-            return;
+    private void removeOrphanMergedObjects(String uploadId, String fileUrl) {
+        String preservedObjectName = null;
+        if (fileUrl != null && fileUrl.startsWith(MEDIA_PREFIX)) {
+            boolean referenced = videoMapper.exists(
+                    new LambdaQueryWrapper<Video>().eq(Video::getFileUrl, fileUrl));
+            if (referenced) {
+                preservedObjectName = fileUrl.substring(MEDIA_PREFIX.length());
+            }
         }
-        boolean referenced = videoMapper.exists(
-                new LambdaQueryWrapper<Video>().eq(Video::getFileUrl, fileUrl));
-        if (referenced) {
-            return;
-        }
-        String objectName = fileUrl.substring(MEDIA_PREFIX.length());
-        if (MediaPolicy.isValidObjectName(objectName)) {
-            uploadObjects.removeObject(objectName);
+
+        List<String> mergedKeys = uploadObjects.listObjectKeysByPrefix(UploadPolicy.mergedObjectPrefix(uploadId));
+        for (String objectKey : mergedKeys) {
+            if (preservedObjectName != null && preservedObjectName.equals(objectKey)) {
+                continue;
+            }
+            if (MediaPolicy.isValidObjectName(objectKey)) {
+                uploadObjects.removeObject(objectKey);
+            }
         }
     }
 

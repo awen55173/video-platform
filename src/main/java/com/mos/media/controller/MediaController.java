@@ -125,6 +125,9 @@ public class MediaController {
             if (!MediaPolicy.isAllowedThumbnailWidth(width)) {
                 return noStoreStatus(HttpStatus.BAD_REQUEST);
             }
+            if ("image/webp".equalsIgnoreCase(contentType)) {
+                return streamObject(HttpStatus.OK, objectName, contentType, 0L, metadata.sizeBytes(), null, false);
+            }
             MediaThumbnails.ThumbnailData thumb = mediaThumbnails.getOrCreateThumbnail(
                     objectName, metadata.etag(), width);
             byte[] bytes = thumb.bytes();

@@ -200,13 +200,20 @@ public final class UploadPolicy {
     }
 
     /**
+     * 构造合并输出对象前缀（覆盖全部历史栅栏号产物）
+     */
+    public static String mergedObjectPrefix(String uploadId) {
+        String safeUploadId = validateUploadId(uploadId);
+        return "upload_" + safeUploadId + "_";
+    }
+
+    /**
      * 构造带栅栏号的合并输出对象名
      */
     public static String mergedObjectName(String uploadId, long fence, String fileType) {
-        String safeUploadId = validateUploadId(uploadId);
         ThrowUtils.throwIf(fence < 1, ErrorCode.PARAMS_ERROR, "合并栅栏号必须大于等于 1");
         String normalizedType = normalizeAndValidateFileType(fileType);
-        return "upload_" + safeUploadId + "_" + fence + "." + normalizedType;
+        return mergedObjectPrefix(uploadId) + fence + "." + normalizedType;
     }
 
     /**

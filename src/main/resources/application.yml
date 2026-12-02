@@ -94,5 +94,9 @@ mos:
       max-frame-payload-length: ${MOS_DANMAKU_MAX_FRAME_PAYLOAD_LENGTH:16384}
       business-threads: ${MOS_DANMAKU_BUSINESS_THREADS:4}
       business-queue-capacity: ${MOS_DANMAKU_BUSINESS_QUEUE_CAPACITY:1024}
+      batch-window-ms: ${MOS_DANMAKU_BATCH_WINDOW_MS:100}
+      batch-max-items: ${MOS_DANMAKU_BATCH_MAX_ITEMS:50}
+      batch-max-bytes: ${MOS_DANMAKU_BATCH_MAX_BYTES:16384}
+      online-count-coalesce-ms: ${MOS_DANMAKU_ONLINE_COUNT_COALESCE_MS:1000}
       shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
       shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}

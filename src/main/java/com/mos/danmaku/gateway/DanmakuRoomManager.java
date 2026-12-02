@@ -29,7 +29,7 @@ public class DanmakuRoomManager {
     }
 
     /**
-     * 将连接加入指定视频房间，并向房间内全部连接推送最新在线人数
+     * 将连接加入指定视频房间，并返回加入后的当前在线人数
      */
     public int join(long videoId, Channel channel) {
         ChannelGroup group = rooms.compute(videoId, (id, existing) -> {
@@ -39,31 +39,39 @@ public class DanmakuRoomManager {
             target.add(channel);
             return target;
         });
-        int count = group.size();
-        broadcastOnlineCount(group, count);
-        return count;
+        return group.size();
     }
 
     /**
-     * 将连接移出视频房间；房间为空时移除房间键防止内存泄漏，否则向剩余连接推送最新人数
+     * 将连接移出视频房间；房间为空时移除房间键防止内存泄漏，否则返回剩余在线人数
      */
     public int leave(long videoId, Channel channel) {
-        ChannelGroup[] remainingGroup = new ChannelGroup[1];
         int[] remainingCount = new int[1];
         rooms.computeIfPresent(videoId, (id, group) -> {
             group.remove(channel);
             if (group.isEmpty()) {
                 return null;
             }
-            remainingGroup[0] = group;
             remainingCount[0] = group.size();
             return group;
         });
-        if (remainingGroup[0] != null) {
-            broadcastOnlineCount(remainingGroup[0], remainingCount[0]);
-            return remainingCount[0];
+        return remainingCount[0];
+    }
+
+    /**
+     * 向指定房间广播在线人数帧
+     */
+    public void broadcastOnlineCount(long videoId, int count) {
+        ChannelGroup group = rooms.get(videoId);
+        if (group == null || group.isEmpty()) {
+            return;
         }
-        return 0;
+        try {
+            String payload = objectMapper.writeValueAsString(DanmakuServerMessage.onlineCount(count));
+            group.writeAndFlush(new TextWebSocketFrame(payload));
+        } catch (JsonProcessingException ex) {
+            log.warn("Failed to serialize online count payload", ex);
+        }
     }
 
     /**
@@ -96,14 +104,5 @@ public class DanmakuRoomManager {
             group.close().awaitUninterruptibly(2, TimeUnit.SECONDS);
         }
         rooms.clear();
-    }
-
-    private void broadcastOnlineCount(ChannelGroup group, int count) {
-        try {
-            String payload = objectMapper.writeValueAsString(DanmakuServerMessage.onlineCount(count));
-            group.writeAndFlush(new TextWebSocketFrame(payload));
-        } catch (JsonProcessingException ex) {
-            log.warn("Failed to serialize online count payload", ex);
-        }
     }
 }

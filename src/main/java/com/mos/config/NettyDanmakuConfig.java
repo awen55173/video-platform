@@ -40,6 +40,18 @@ public class NettyDanmakuConfig {
     @Value("${mos.danmaku.netty.business-queue-capacity}")
     private Integer businessQueueCapacity;
 
+    @Value("${mos.danmaku.netty.batch-window-ms}")
+    private Integer batchWindowMs;
+
+    @Value("${mos.danmaku.netty.batch-max-items}")
+    private Integer batchMaxItems;
+
+    @Value("${mos.danmaku.netty.batch-max-bytes}")
+    private Integer batchMaxBytes;
+
+    @Value("${mos.danmaku.netty.online-count-coalesce-ms}")
+    private Integer onlineCountCoalesceMs;
+
     @Value("${mos.danmaku.netty.shutdown-quiet-period-seconds}")
     private Integer shutdownQuietPeriodSeconds;
 
@@ -68,6 +80,14 @@ public class NettyDanmakuConfig {
                 ErrorCode.PARAMS_ERROR, "业务处理线程数必须大于等于 1");
         ThrowUtils.throwIf(businessQueueCapacity == null || businessQueueCapacity < 1,
                 ErrorCode.PARAMS_ERROR, "业务处理队列容量必须大于等于 1");
+        ThrowUtils.throwIf(batchWindowMs == null || batchWindowMs < 1,
+                ErrorCode.PARAMS_ERROR, "弹幕合批时间窗口必须大于等于 1ms");
+        ThrowUtils.throwIf(batchMaxItems == null || batchMaxItems < 1,
+                ErrorCode.PARAMS_ERROR, "弹幕单批最大条数必须大于等于 1");
+        ThrowUtils.throwIf(batchMaxBytes == null || batchMaxBytes < 256,
+                ErrorCode.PARAMS_ERROR, "弹幕单批最大字节数不能小于 256");
+        ThrowUtils.throwIf(onlineCountCoalesceMs == null || onlineCountCoalesceMs < 0,
+                ErrorCode.PARAMS_ERROR, "在线人数合批间隔不能为负数");
         ThrowUtils.throwIf(shutdownQuietPeriodSeconds == null || shutdownQuietPeriodSeconds < 0,
                 ErrorCode.PARAMS_ERROR, "优雅关闭静默期不能为负数");
         ThrowUtils.throwIf(shutdownTimeoutSeconds == null || shutdownTimeoutSeconds < 1,

@@ -34,6 +34,7 @@ public class NettyServer {
 
     private final NettyDanmakuConfig config;
     private final DanmakuRoomManager roomManager;
+    private final RoomBroadcaster roomBroadcaster;
     private final DanmakuHandler danmakuHandler;
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
@@ -48,9 +49,11 @@ public class NettyServer {
     public NettyServer(
             NettyDanmakuConfig config,
             DanmakuRoomManager roomManager,
+            RoomBroadcaster roomBroadcaster,
             DanmakuHandler danmakuHandler) {
         this.config = config;
         this.roomManager = roomManager;
+        this.roomBroadcaster = roomBroadcaster;
         this.danmakuHandler = danmakuHandler;
     }
 
@@ -63,6 +66,7 @@ public class NettyServer {
         if (!started.compareAndSet(false, true)) {
             return;
         }
+        roomBroadcaster.initScheduler();
         danmakuHandler.initBusinessExecutor();
         Thread launcher = new Thread(this::runServer, "mos-danmaku-netty-launcher");
         launcher.setDaemon(false);
@@ -104,6 +108,7 @@ public class NettyServer {
         if (ch != null) {
             ch.close().awaitUninterruptibly(config.getShutdownTimeoutSeconds(), TimeUnit.SECONDS);
         }
+        roomBroadcaster.flushAllAndShutdown();
         roomManager.closeAllRooms();
         danmakuHandler.shutdownBusinessExecutor();
         int quiet = config.getShutdownQuietPeriodSeconds();

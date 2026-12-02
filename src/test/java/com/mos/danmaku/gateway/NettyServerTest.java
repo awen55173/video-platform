@@ -49,6 +49,7 @@ class NettyServerTest {
             .withUserConfiguration(
                     NettyDanmakuConfig.class,
                     DanmakuRoomManager.class,
+                    RoomBroadcaster.class,
                     DanmakuHandler.class,
                     NettyServer.class)
             .withPropertyValues(
@@ -62,6 +63,10 @@ class NettyServerTest {
                     "mos.danmaku.netty.max-frame-payload-length=16384",
                     "mos.danmaku.netty.business-threads=4",
                     "mos.danmaku.netty.business-queue-capacity=1024",
+                    "mos.danmaku.netty.batch-window-ms=100",
+                    "mos.danmaku.netty.batch-max-items=50",
+                    "mos.danmaku.netty.batch-max-bytes=16384",
+                    "mos.danmaku.netty.online-count-coalesce-ms=1000",
                     "mos.danmaku.netty.shutdown-quiet-period-seconds=0",
                     "mos.danmaku.netty.shutdown-timeout-seconds=2"
             );
@@ -82,6 +87,10 @@ class NettyServerTest {
             assertEquals(16384, cfg.getMaxFramePayloadLength());
             assertEquals(4, cfg.getBusinessThreads());
             assertEquals(1024, cfg.getBusinessQueueCapacity());
+            assertEquals(100, cfg.getBatchWindowMs());
+            assertEquals(50, cfg.getBatchMaxItems());
+            assertEquals(16384, cfg.getBatchMaxBytes());
+            assertEquals(1000, cfg.getOnlineCountCoalesceMs());
             cfg.validateProperties();
         });
     }
@@ -115,22 +124,40 @@ class NettyServerTest {
         NettyDanmakuConfig badBizQueue = validConfig();
         badBizQueue.setBusinessQueueCapacity(0);
         assertParamsError(badBizQueue::validateProperties);
+
+        NettyDanmakuConfig badBatchWindow = validConfig();
+        badBatchWindow.setBatchWindowMs(0);
+        assertParamsError(badBatchWindow::validateProperties);
+
+        NettyDanmakuConfig badBatchItems = validConfig();
+        badBatchItems.setBatchMaxItems(0);
+        assertParamsError(badBatchItems::validateProperties);
+
+        NettyDanmakuConfig badBatchBytes = validConfig();
+        badBatchBytes.setBatchMaxBytes(128);
+        assertParamsError(badBatchBytes::validateProperties);
+
+        NettyDanmakuConfig badCoalesce = validConfig();
+        badCoalesce.setOnlineCountCoalesceMs(-1);
+        assertParamsError(badCoalesce::validateProperties);
     }
 
     @Test
     void bindsRoomsPushesOnlineCountsIsolatesRoomsAndClosesInvalidPaths() throws Exception {
         NettyDanmakuConfig cfg = validConfig();
         DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper);
         DanmakuHandler handler = new DanmakuHandler(
                 cfg,
                 roomManager,
+                roomBroadcaster,
                 objectMapper,
                 Mockito.mock(SessionAuthentication.class),
                 Mockito.mock(VideoLookup.class),
                 new IdGenerator(1, 1),
                 Mockito.mock(DanmakuPublisher.class),
                 Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC));
-        NettyServer server = new NettyServer(cfg, roomManager, handler);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler);
 
         server.start();
         try {
@@ -240,6 +267,10 @@ class NettyServerTest {
         cfg.setMaxFramePayloadLength(16384);
         cfg.setBusinessThreads(2);
         cfg.setBusinessQueueCapacity(64);
+        cfg.setBatchWindowMs(30);
+        cfg.setBatchMaxItems(50);
+        cfg.setBatchMaxBytes(16384);
+        cfg.setOnlineCountCoalesceMs(30);
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
         return cfg;

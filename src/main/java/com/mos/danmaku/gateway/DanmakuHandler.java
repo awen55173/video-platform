@@ -28,7 +28,6 @@ import org.springframework.stereotype.Component;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -47,6 +46,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
 
     private final NettyDanmakuConfig config;
     private final DanmakuRoomManager roomManager;
+    private final RoomBroadcaster roomBroadcaster;
     private final ObjectMapper objectMapper;
     private final ObjectMapper strictObjectMapper;
     private final SessionAuthentication sessionAuthentication;
@@ -63,6 +63,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
     public DanmakuHandler(
             NettyDanmakuConfig config,
             DanmakuRoomManager roomManager,
+            RoomBroadcaster roomBroadcaster,
             ObjectMapper objectMapper,
             SessionAuthentication sessionAuthentication,
             VideoLookup videoLookup,
@@ -71,6 +72,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
             Clock clock) {
         this.config = config;
         this.roomManager = roomManager;
+        this.roomBroadcaster = roomBroadcaster;
         this.objectMapper = objectMapper;
         this.strictObjectMapper = objectMapper.copy()
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -134,6 +136,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
             long videoId = videoIdOpt.get();
             ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).set(videoId);
             int count = roomManager.join(videoId, ctx.channel());
+            roomBroadcaster.onOnlineCountChanged(videoId);
             log.debug("Joined danmaku room: videoId={}, channelId={}, online={}",
                     videoId, ctx.channel().id().asShortText(), count);
         }
@@ -286,14 +289,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
                 color,
                 playbackTime
         );
-        try {
-            String payload = objectMapper.writeValueAsString(
-                    DanmakuServerMessage.danmakuBatch(List.of(broadcastItem)));
-            roomManager.broadcastText(roomVideoId, payload);
-        } catch (JsonProcessingException ex) {
-            log.error("Failed to serialize danmaku broadcast payload: bulletId={}, videoId={}",
-                    bulletId, roomVideoId, ex);
-        }
+        roomBroadcaster.enqueue(roomVideoId, broadcastItem);
     }
 
     private boolean matchesOptionalId(String rawId, long expectedId) {
@@ -350,6 +346,11 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
         Long videoId = ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).getAndSet(null);
         if (videoId != null) {
             int remaining = roomManager.leave(videoId, ctx.channel());
+            if (remaining == 0) {
+                roomBroadcaster.destroyRoom(videoId);
+            } else {
+                roomBroadcaster.onOnlineCountChanged(videoId);
+            }
             log.debug("Left danmaku room: videoId={}, channelId={}, remaining={}",
                     videoId, ctx.channel().id().asShortText(), remaining);
         }

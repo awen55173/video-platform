@@ -20,6 +20,8 @@ import java.net.http.WebSocket;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -275,15 +277,69 @@ class DanmakuSendIntegrationTest {
             assertTrue(sawBusy, "Expected immediate busy rejection 400 before releasing worker");
 
             releaseWorkerLatch.countDown();
-            for (int i = 0; i < 2; i++) {
-                JsonNode node = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
+            long deadline = System.currentTimeMillis() + 5000;
+            while (batchCount < 2 && System.currentTimeMillis() < deadline) {
+                String msg = client.messages.poll(200, TimeUnit.MILLISECONDS);
+                if (msg == null) {
+                    continue;
+                }
+                JsonNode node = objectMapper.readTree(msg);
                 if (node.get("type").asInt() == DanmakuProtocol.TYPE_DANMAKU_BATCH) {
-                    batchCount++;
+                    batchCount += node.get("data").size();
                 }
             }
             assertEquals(2, batchCount);
         } finally {
             releaseWorkerLatch.countDown();
+            server.stop();
+        }
+    }
+
+    @Test
+    void batchesRapidDanmakuFramesInOrderOverWebSocket() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+
+        // 设置大时间窗 5000ms 与条数阈值 3：若非合批触发，测试将在 poll 时无法凑齐一帧
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 1, 64, 5000, 3);
+        try {
+            HttpClient httpClient = HttpClient.newHttpClient();
+            int port = server.getBoundPort();
+
+            TestClient sender = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(sender.messages.poll(5, TimeUnit.SECONDS));
+            TestClient watcher = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(sender.messages.poll(5, TimeUnit.SECONDS));
+            assertNotNull(watcher.messages.poll(5, TimeUnit.SECONDS));
+
+            for (int i = 1; i <= 3; i++) {
+                String frame = """
+                        {"authorization":"Bearer valid-token","content":"batch-%d","playbackTime":%d.0}
+                        """.formatted(i, i);
+                sender.ws.sendText(frame, true).get(5, TimeUnit.SECONDS);
+            }
+
+            List<String> receivedTexts = new ArrayList<>();
+            long deadline = System.currentTimeMillis() + 3000;
+            while (receivedTexts.isEmpty() && System.currentTimeMillis() < deadline) {
+                String msg = watcher.messages.poll(200, TimeUnit.MILLISECONDS);
+                if (msg == null) {
+                    continue;
+                }
+                JsonNode node = objectMapper.readTree(msg);
+                if (node.get("type").asInt() == DanmakuProtocol.TYPE_DANMAKU_BATCH) {
+                    assertEquals(3, node.get("data").size());
+                    for (JsonNode item : node.get("data")) {
+                        receivedTexts.add(item.get("text").asText());
+                    }
+                }
+            }
+            assertEquals(List.of("batch-1", "batch-2", "batch-3"), receivedTexts);
+        } finally {
             server.stop();
         }
     }
@@ -303,6 +359,18 @@ class DanmakuSendIntegrationTest {
             DanmakuPublisher publisher,
             int businessThreads,
             int businessQueueCapacity) throws InterruptedException {
+        return startServer(auth, videoLookup, idGenerator, publisher, businessThreads, businessQueueCapacity, 30, 50);
+    }
+
+    private NettyServer startServer(
+            SessionAuthentication auth,
+            VideoLookup videoLookup,
+            IdGenerator idGenerator,
+            DanmakuPublisher publisher,
+            int businessThreads,
+            int businessQueueCapacity,
+            int batchWindowMs,
+            int batchMaxItems) throws InterruptedException {
         NettyDanmakuConfig cfg = new NettyDanmakuConfig();
         cfg.setHost("127.0.0.1");
         cfg.setPort(0);
@@ -313,20 +381,26 @@ class DanmakuSendIntegrationTest {
         cfg.setMaxFramePayloadLength(16384);
         cfg.setBusinessThreads(businessThreads);
         cfg.setBusinessQueueCapacity(businessQueueCapacity);
+        cfg.setBatchWindowMs(batchWindowMs);
+        cfg.setBatchMaxItems(batchMaxItems);
+        cfg.setBatchMaxBytes(16384);
+        cfg.setOnlineCountCoalesceMs(30);
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
 
         DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper);
         DanmakuHandler handler = new DanmakuHandler(
                 cfg,
                 roomManager,
+                roomBroadcaster,
                 objectMapper,
                 auth,
                 videoLookup,
                 idGenerator,
                 publisher,
                 Clock.fixed(fixedNow, ZoneOffset.UTC));
-        NettyServer server = new NettyServer(cfg, roomManager, handler);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler);
         server.start();
         assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
         return server;

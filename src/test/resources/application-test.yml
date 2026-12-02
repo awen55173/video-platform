@@ -14,6 +14,8 @@ spring:
       password: test-only-placeholder
 
 mos:
+  scheduling:
+    enabled: false
   redisson:
     enabled: false
   minio:

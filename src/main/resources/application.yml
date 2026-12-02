@@ -78,3 +78,7 @@ mos:
     connect-timeout: ${MOS_MINIO_CONNECT_TIMEOUT:10s}
     write-timeout: ${MOS_MINIO_WRITE_TIMEOUT:60s}
     read-timeout: ${MOS_MINIO_READ_TIMEOUT:60s}
+  scheduling:
+    enabled: ${MOS_SCHEDULING_ENABLED:true}
+  upload:
+    cleanup-interval-ms: ${MOS_UPLOAD_CLEANUP_INTERVAL_MS:60000}

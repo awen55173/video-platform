@@ -7,6 +7,7 @@ import com.mos.upload.UploadPolicy;
 import com.mos.upload.model.vo.PresignedChunkUploadVO;
 import com.mos.upload.model.vo.UploadedChunkInfo;
 import io.minio.BucketExistsArgs;
+import io.minio.ComposeObjectArgs;
 import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -157,6 +159,40 @@ class MinioUploadObjectsTest {
         assertEquals(2, chunks.get(1).chunkIndex());
         assertEquals(777L, chunks.get(1).sizeBytes());
         assertEquals("etag-2", chunks.get(1).etag());
+    }
+
+    @Test
+    void composeBuildsSourcesWithEtagsAndContentType() throws Exception {
+        List<UploadedChunkInfo> chunks = List.of(
+                new UploadedChunkInfo(0, "uploads/" + UPLOAD_ID + "/chunks/0", UploadPolicy.CHUNK_SIZE_BYTES, "etag-0"),
+                new UploadedChunkInfo(1, "uploads/" + UPLOAD_ID + "/chunks/1", 1024L, "etag-1")
+        );
+
+        uploadObjects.compose("upload_" + UPLOAD_ID + "_1.mp4", chunks, "video/mp4");
+
+        ArgumentCaptor<ComposeObjectArgs> captor = ArgumentCaptor.forClass(ComposeObjectArgs.class);
+        verify(minioClient).composeObject(captor.capture());
+        ComposeObjectArgs args = captor.getValue();
+        assertEquals("mos-upload", args.bucket());
+        assertEquals("upload_" + UPLOAD_ID + "_1.mp4", args.object());
+        assertEquals(2, args.sources().size());
+        assertEquals("etag-0", args.sources().get(0).matchETag());
+        assertEquals("etag-1", args.sources().get(1).matchETag());
+        assertEquals(Set.of("video/mp4"), args.headers().get("Content-Type"));
+    }
+
+    @Test
+    void composeRejectsInvalidArguments() throws Exception {
+        List<UploadedChunkInfo> validChunks = List.of(
+                new UploadedChunkInfo(0, "uploads/" + UPLOAD_ID + "/chunks/0", 1024L, "etag-0")
+        );
+        assertParamsError(() -> uploadObjects.compose(" ", validChunks, "video/mp4"));
+        assertParamsError(() -> uploadObjects.compose("out.mp4", List.of(), "video/mp4"));
+        assertParamsError(() -> uploadObjects.compose("out.mp4", validChunks, " "));
+        assertParamsError(() -> uploadObjects.compose("out.mp4",
+                List.of(new UploadedChunkInfo(0, " ", 1024L, "etag-0")), "video/mp4"));
+
+        verify(minioClient, never()).composeObject(any(ComposeObjectArgs.class));
     }
 
     @Test

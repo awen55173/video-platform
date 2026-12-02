@@ -9,6 +9,8 @@ import com.mos.upload.model.vo.PresignedChunkUploadVO;
 import com.mos.upload.model.vo.UploadedChunkInfo;
 import com.mos.upload.service.UploadObjects;
 import io.minio.BucketExistsArgs;
+import io.minio.ComposeObjectArgs;
+import io.minio.ComposeSource;
 import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -167,6 +169,49 @@ public class MinioUploadObjects implements UploadObjects {
         } catch (Exception ex) {
             log.error("Failed to list uploaded chunks for uploadId={}", uploadId, ex);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "查询已上传分片失败");
+        }
+    }
+
+    @Override
+    public void compose(String targetObjectKey, List<UploadedChunkInfo> chunks, String contentType) {
+        ThrowUtils.throwIf(targetObjectKey == null || targetObjectKey.isBlank(),
+                ErrorCode.PARAMS_ERROR, "合并目标对象键不能为空");
+        ThrowUtils.throwIf(chunks == null || chunks.isEmpty(),
+                ErrorCode.PARAMS_ERROR, "待合并分片列表不能为空");
+        ThrowUtils.throwIf(contentType == null || contentType.isBlank(),
+                ErrorCode.PARAMS_ERROR, "目标对象 Content-Type 不能为空");
+
+        String trimmedTarget = targetObjectKey.trim();
+        String trimmedContentType = contentType.trim();
+        String bucket = requireBucket();
+
+        List<ComposeSource> sources = new ArrayList<>(chunks.size());
+        for (UploadedChunkInfo chunk : chunks) {
+            ThrowUtils.throwIf(chunk == null || chunk.objectKey() == null || chunk.objectKey().isBlank(),
+                    ErrorCode.PARAMS_ERROR, "待合并分片对象键不能为空");
+            ComposeSource.Builder sourceBuilder = ComposeSource.builder()
+                    .bucket(bucket)
+                    .object(chunk.objectKey().trim());
+            if (chunk.etag() != null && !chunk.etag().isBlank()) {
+                sourceBuilder.matchETag(chunk.etag().trim());
+            }
+            sources.add(sourceBuilder.build());
+        }
+
+        try {
+            minioClient.composeObject(
+                    ComposeObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(trimmedTarget)
+                            .sources(sources)
+                            .headers(Map.of("Content-Type", trimmedContentType))
+                            .build()
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to compose object {} from {} chunks", trimmedTarget, chunks.size(), ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "服务端合并分片失败");
         }
     }
 

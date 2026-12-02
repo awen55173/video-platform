@@ -31,6 +31,11 @@ public interface UploadObjects {
     List<UploadedChunkInfo> listChunks(String uploadId);
 
     /**
+     * 按分片顺序在对象存储中服务端合并为最终对象（可选 ETag 校验）
+     */
+    void compose(String targetObjectKey, List<UploadedChunkInfo> chunks, String contentType);
+
+    /**
      * 删除对象存储中的指定对象
      */
     void removeObject(String objectKey);

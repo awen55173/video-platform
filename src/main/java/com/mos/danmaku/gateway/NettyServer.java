@@ -33,7 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class NettyServer {
 
     private final NettyDanmakuConfig config;
-    private final DanmakuEchoHandler echoHandler = new DanmakuEchoHandler();
+    private final DanmakuRoomManager roomManager;
+    private final DanmakuHandler danmakuHandler;
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final CountDownLatch readyLatch = new CountDownLatch(1);
@@ -44,8 +45,13 @@ public class NettyServer {
     private volatile int boundPort = -1;
     private volatile Throwable startupFailure;
 
-    public NettyServer(NettyDanmakuConfig config) {
+    public NettyServer(
+            NettyDanmakuConfig config,
+            DanmakuRoomManager roomManager,
+            DanmakuHandler danmakuHandler) {
         this.config = config;
+        this.roomManager = roomManager;
+        this.danmakuHandler = danmakuHandler;
     }
 
     /**
@@ -97,6 +103,7 @@ public class NettyServer {
         if (ch != null) {
             ch.close().awaitUninterruptibly(config.getShutdownTimeoutSeconds(), TimeUnit.SECONDS);
         }
+        roomManager.closeAllRooms();
         int quiet = config.getShutdownQuietPeriodSeconds();
         int timeout = config.getShutdownTimeoutSeconds();
         EventLoopGroup worker = this.workerGroup;
@@ -137,7 +144,7 @@ public class NettyServer {
                                     new HttpServerCodec(),
                                     new HttpObjectAggregator(config.getMaxHttpContentLength()),
                                     new WebSocketServerProtocolHandler(wsConfig),
-                                    echoHandler
+                                    danmakuHandler
                             );
                         }
                     });

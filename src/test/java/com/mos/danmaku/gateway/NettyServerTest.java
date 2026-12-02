@@ -1,5 +1,7 @@
 package com.mos.danmaku.gateway;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.config.NettyDanmakuConfig;
@@ -10,7 +12,6 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
-import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -20,15 +21,23 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NettyServerTest {
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withInitializer(context ->
                     context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
-            .withUserConfiguration(NettyDanmakuConfig.class, NettyServer.class)
+            .withBean(ObjectMapper.class, ObjectMapper::new)
+            .withUserConfiguration(
+                    NettyDanmakuConfig.class,
+                    DanmakuRoomManager.class,
+                    DanmakuHandler.class,
+                    NettyServer.class)
             .withPropertyValues(
                     "mos.danmaku.netty.enabled=false",
                     "mos.danmaku.netty.host=127.0.0.1",
@@ -84,50 +93,102 @@ class NettyServerTest {
     }
 
     @Test
-    void startsInBackgroundEchoesWebSocketMessagesAndStopsGracefully() throws Exception {
+    void bindsRoomsPushesOnlineCountsIsolatesRoomsAndClosesInvalidPaths() throws Exception {
         NettyDanmakuConfig cfg = validConfig();
-        NettyServer server = new NettyServer(cfg);
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
+        DanmakuHandler handler = new DanmakuHandler(cfg, roomManager, objectMapper);
+        NettyServer server = new NettyServer(cfg, roomManager, handler);
+
         server.start();
         try {
             assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
-            assertTrue(server.isRunning());
-            assertTrue(server.getBoundPort() > 0);
-
-            BlockingQueue<String> received = new LinkedBlockingQueue<>();
+            int port = server.getBoundPort();
             HttpClient client = HttpClient.newHttpClient();
-            WebSocket ws = client.newWebSocketBuilder()
-                    .buildAsync(
-                            URI.create("ws://127.0.0.1:" + server.getBoundPort() + "/ws/bulletScreen/200001"),
-                            new WebSocket.Listener() {
-                                private final StringBuilder buffer = new StringBuilder();
 
-                                @Override
-                                public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
-                                    buffer.append(data);
-                                    if (last) {
-                                        received.offer(buffer.toString());
-                                        buffer.setLength(0);
-                                    }
-                                    webSocket.request(1);
-                                    return CompletableFuture.completedFuture(null);
-                                }
-                            })
-                    .get(10, TimeUnit.SECONDS);
+            TestClient clientA = connect(client, port, "/ws/bulletScreen/200001");
+            assertOnlineCount(clientA.messages.poll(5, TimeUnit.SECONDS), 1);
 
-            ws.sendText("hello mos", true).get(5, TimeUnit.SECONDS);
-            ws.sendText("danmaku ping", true).get(5, TimeUnit.SECONDS);
+            TestClient clientB = connect(client, port, "/ws/bulletScreen/200001");
+            assertOnlineCount(clientA.messages.poll(5, TimeUnit.SECONDS), 2);
+            assertOnlineCount(clientB.messages.poll(5, TimeUnit.SECONDS), 2);
 
-            String first = received.poll(5, TimeUnit.SECONDS);
-            String second = received.poll(5, TimeUnit.SECONDS);
-            assertNotNull(first);
-            assertNotNull(second);
-            assertEquals(List.of("echo: hello mos", "echo: danmaku ping"), List.of(first, second));
+            TestClient clientC = connect(client, port, "/ws/bulletScreen/200002");
+            assertOnlineCount(clientC.messages.poll(5, TimeUnit.SECONDS), 1);
+            assertEquals(2, roomManager.activeRoomCount());
+            // 不同房间互不干扰
+            assertNull(clientA.messages.poll(150, TimeUnit.MILLISECONDS));
 
-            ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(5, TimeUnit.SECONDS);
+            // 发送文本帧在步骤 4 应返回协议提示，而非原样回显
+            clientA.ws.sendText("hello", true).get(5, TimeUnit.SECONDS);
+            JsonNode errNode = objectMapper.readTree(clientA.messages.poll(5, TimeUnit.SECONDS));
+            assertEquals(DanmakuProtocol.TYPE_ERROR, errNode.get("type").asInt());
+
+            // B 离开后，A 实时收到在线人数降为 1
+            clientB.ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").get(5, TimeUnit.SECONDS);
+            assertOnlineCount(clientA.messages.poll(5, TimeUnit.SECONDS), 1);
+            assertEquals(1, roomManager.onlineCount(200001L));
+
+            // A 与 C 离开后，空房间被销毁
+            clientA.ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").get(5, TimeUnit.SECONDS);
+            clientC.ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").get(5, TimeUnit.SECONDS);
+            awaitZeroRooms(roomManager);
+            assertEquals(0, roomManager.activeRoomCount());
+
+            // 非法路径应被服务端以 1008 状态码关闭
+            for (String invalidPath : new String[]{"/ws/bulletScreen/0", "/ws/bulletScreen/abc"}) {
+                TestClient badClient = connect(client, port, invalidPath);
+                Integer closeCode = badClient.closeCodeFuture.get(5, TimeUnit.SECONDS);
+                assertEquals(1008, closeCode);
+            }
+            assertEquals(0, roomManager.activeRoomCount());
         } finally {
             server.stop();
         }
         assertFalse(server.isRunning());
+    }
+
+    private TestClient connect(HttpClient client, int port, String path) throws Exception {
+        BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+        CompletableFuture<Integer> closeCodeFuture = new CompletableFuture<>();
+        WebSocket ws = client.newWebSocketBuilder()
+                .buildAsync(
+                        URI.create("ws://127.0.0.1:" + port + path),
+                        new WebSocket.Listener() {
+                            private final StringBuilder buffer = new StringBuilder();
+
+                            @Override
+                            public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                                buffer.append(data);
+                                if (last) {
+                                    messages.offer(buffer.toString());
+                                    buffer.setLength(0);
+                                }
+                                webSocket.request(1);
+                                return CompletableFuture.completedFuture(null);
+                            }
+
+                            @Override
+                            public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+                                closeCodeFuture.complete(statusCode);
+                                return CompletableFuture.completedFuture(null);
+                            }
+                        })
+                .get(10, TimeUnit.SECONDS);
+        return new TestClient(ws, messages, closeCodeFuture);
+    }
+
+    private void assertOnlineCount(String rawJson, int expectedCount) throws Exception {
+        assertNotNull(rawJson);
+        JsonNode node = objectMapper.readTree(rawJson);
+        assertEquals(DanmakuProtocol.TYPE_ONLINE_COUNT, node.get("type").asInt());
+        assertEquals(expectedCount, node.get("data").asInt());
+    }
+
+    private void awaitZeroRooms(DanmakuRoomManager roomManager) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (roomManager.activeRoomCount() > 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+        }
     }
 
     private void assertParamsError(Runnable action) {
@@ -147,5 +208,12 @@ class NettyServerTest {
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
         return cfg;
+    }
+
+    private record TestClient(
+            WebSocket ws,
+            BlockingQueue<String> messages,
+            CompletableFuture<Integer> closeCodeFuture
+    ) {
     }
 }

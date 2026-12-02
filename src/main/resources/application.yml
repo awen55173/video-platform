@@ -25,6 +25,10 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: false
     validate-on-migrate: true
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 5MB
 
 server:
   port: ${SERVER_PORT:8101}

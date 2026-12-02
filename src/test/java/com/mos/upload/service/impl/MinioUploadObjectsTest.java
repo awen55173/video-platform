@@ -12,6 +12,7 @@ import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
+import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.Result;
 import io.minio.messages.Item;
@@ -193,6 +194,25 @@ class MinioUploadObjectsTest {
                 List.of(new UploadedChunkInfo(0, " ", 1024L, "etag-0")), "video/mp4"));
 
         verify(minioClient, never()).composeObject(any(ComposeObjectArgs.class));
+    }
+
+    @Test
+    void putObjectUploadsSmallObjectWithContentTypeAndValidatesArguments() throws Exception {
+        byte[] payload = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+
+        uploadObjects.putObject("cover_101.png", payload, "image/png");
+
+        ArgumentCaptor<PutObjectArgs> captor = ArgumentCaptor.forClass(PutObjectArgs.class);
+        verify(minioClient).putObject(captor.capture());
+        PutObjectArgs args = captor.getValue();
+        assertEquals("mos-upload", args.bucket());
+        assertEquals("cover_101.png", args.object());
+        assertEquals(payload.length, args.objectSize());
+        assertEquals("image/png", args.contentType());
+
+        assertParamsError(() -> uploadObjects.putObject(" ", payload, "image/png"));
+        assertParamsError(() -> uploadObjects.putObject("cover_101.png", new byte[0], "image/png"));
+        assertParamsError(() -> uploadObjects.putObject("cover_101.png", payload, " "));
     }
 
     @Test

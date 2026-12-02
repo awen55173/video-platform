@@ -142,6 +142,18 @@ public class TestUploadObjectsConfig {
         }
 
         @Override
+        public void putObject(String objectKey, byte[] data, String contentType) {
+            ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                    ErrorCode.PARAMS_ERROR, "对象键不能为空");
+            ThrowUtils.throwIf(data == null || data.length == 0,
+                    ErrorCode.PARAMS_ERROR, "对象内容不能为空");
+            ThrowUtils.throwIf(contentType == null || contentType.isBlank(),
+                    ErrorCode.PARAMS_ERROR, "对象 Content-Type 不能为空");
+            objects.put(objectKey.trim(), data.clone());
+            contentTypes.put(objectKey.trim(), contentType.trim());
+        }
+
+        @Override
         public void removeObject(String objectKey) {
             ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
                     ErrorCode.PARAMS_ERROR, "对象键不能为空");
@@ -159,6 +171,10 @@ public class TestUploadObjectsConfig {
 
         public boolean hasObject(String objectKey) {
             return objects.containsKey(objectKey);
+        }
+
+        public int objectCount() {
+            return objects.size();
         }
 
         public byte[] getObjectBytes(String objectKey) {

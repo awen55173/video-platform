@@ -210,6 +210,49 @@ public final class UploadPolicy {
     }
 
     /**
+     * 校验后识别出的真实图片类型
+     */
+    public record DetectedImageType(String extension, String contentType) {
+    }
+
+    /**
+     * 校验封面大小并按文件头魔数识别真实图片类型（仅支持 JPG、PNG、WebP）
+     */
+    public static DetectedImageType detectAndValidateCoverImage(byte[] bytes) {
+        ThrowUtils.throwIf(bytes == null || bytes.length == 0,
+                ErrorCode.PARAMS_ERROR, "封面图片不能为空");
+        ThrowUtils.throwIf(bytes.length > MAX_COVER_SIZE_BYTES,
+                ErrorCode.PARAMS_ERROR, "封面图片大小不能超过 1MB");
+
+        if (isJpeg(bytes)) {
+            return new DetectedImageType("jpg", "image/jpeg");
+        }
+        if (isPng(bytes)) {
+            return new DetectedImageType("png", "image/png");
+        }
+        if (isWebp(bytes)) {
+            return new DetectedImageType("webp", "image/webp");
+        }
+        throw new com.mos.common.BusinessException(ErrorCode.PARAMS_ERROR, "不支持的封面图片格式，仅支持 JPG、PNG、WebP");
+    }
+
+    /**
+     * 构造封面对象名
+     */
+    public static String coverObjectName(String coverId, String extension) {
+        String safeCoverId = validateSafeId(coverId, "封面 ID");
+        ThrowUtils.throwIf(extension == null || extension.isBlank(),
+                ErrorCode.PARAMS_ERROR, "封面扩展名不能为空");
+        String normalizedExt = extension.trim().toLowerCase(Locale.ROOT);
+        if (normalizedExt.startsWith(".")) {
+            normalizedExt = normalizedExt.substring(1);
+        }
+        ThrowUtils.throwIf(!ALLOWED_COVER_EXTENSIONS.contains(normalizedExt),
+                ErrorCode.PARAMS_ERROR, "不支持的封面扩展名");
+        return "cover_" + safeCoverId + "." + normalizedExt;
+    }
+
+    /**
      * 构造媒体代理访问路径
      */
     public static String mediaUrl(String objectName) {
@@ -222,11 +265,40 @@ public final class UploadPolicy {
     }
 
     private static String validateUploadId(String uploadId) {
-        ThrowUtils.throwIf(uploadId == null || uploadId.isBlank(),
-                ErrorCode.PARAMS_ERROR, "上传会话 ID 不能为空");
-        String trimmed = uploadId.trim();
+        return validateSafeId(uploadId, "上传会话 ID");
+    }
+
+    private static String validateSafeId(String rawId, String label) {
+        ThrowUtils.throwIf(rawId == null || rawId.isBlank(),
+                ErrorCode.PARAMS_ERROR, label + "不能为空");
+        String trimmed = rawId.trim();
         ThrowUtils.throwIf(!SAFE_UPLOAD_ID_PATTERN.matcher(trimmed).matches(),
-                ErrorCode.PARAMS_ERROR, "上传会话 ID 格式非法");
+                ErrorCode.PARAMS_ERROR, label + "格式非法");
         return trimmed;
+    }
+
+    private static boolean isJpeg(byte[] bytes) {
+        return bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xD8
+                && (bytes[2] & 0xFF) == 0xFF;
+    }
+
+    private static boolean isPng(byte[] bytes) {
+        return bytes.length >= 8
+                && (bytes[0] & 0xFF) == 0x89
+                && bytes[1] == 0x50
+                && bytes[2] == 0x4E
+                && bytes[3] == 0x47
+                && bytes[4] == 0x0D
+                && bytes[5] == 0x0A
+                && bytes[6] == 0x1A
+                && bytes[7] == 0x0A;
+    }
+
+    private static boolean isWebp(byte[] bytes) {
+        return bytes.length >= 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
     }
 }

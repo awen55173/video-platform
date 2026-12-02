@@ -136,6 +136,29 @@ class UploadPolicyTest {
         assertParamsError(() -> UploadPolicy.mediaUrl("../secret.mp4"));
     }
 
+    @Test
+    void detectsValidCoverMagicBytesAndRejectsSpoofedOrOversizedImages() {
+        byte[] jpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00};
+        byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00};
+        byte[] webp = new byte[]{'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P'};
+
+        assertEquals(new UploadPolicy.DetectedImageType("jpg", "image/jpeg"),
+                UploadPolicy.detectAndValidateCoverImage(jpeg));
+        assertEquals(new UploadPolicy.DetectedImageType("png", "image/png"),
+                UploadPolicy.detectAndValidateCoverImage(png));
+        assertEquals(new UploadPolicy.DetectedImageType("webp", "image/webp"),
+                UploadPolicy.detectAndValidateCoverImage(webp));
+
+        assertEquals("cover_90001.png", UploadPolicy.coverObjectName("90001", "PNG"));
+
+        assertParamsError(() -> UploadPolicy.detectAndValidateCoverImage(null));
+        assertParamsError(() -> UploadPolicy.detectAndValidateCoverImage(new byte[0]));
+        assertParamsError(() -> UploadPolicy.detectAndValidateCoverImage(new byte[(int) UploadPolicy.MAX_COVER_SIZE_BYTES + 1]));
+        assertParamsError(() -> UploadPolicy.detectAndValidateCoverImage("not-an-image".getBytes()));
+        assertParamsError(() -> UploadPolicy.coverObjectName("../evil", "png"));
+        assertParamsError(() -> UploadPolicy.coverObjectName("90001", "gif"));
+    }
+
     private void assertParamsError(Runnable action) {
         BusinessException ex = assertThrows(BusinessException.class, action::run);
         assertEquals(ErrorCode.PARAMS_ERROR.getCode(), ex.getCode());

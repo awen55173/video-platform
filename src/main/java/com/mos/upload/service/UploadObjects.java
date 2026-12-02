@@ -36,6 +36,11 @@ public interface UploadObjects {
     void compose(String targetObjectKey, List<UploadedChunkInfo> chunks, String contentType);
 
     /**
+     * 直接上传小对象（如封面图）到对象存储
+     */
+    void putObject(String objectKey, byte[] data, String contentType);
+
+    /**
      * 删除对象存储中的指定对象
      */
     void removeObject(String objectKey);

@@ -15,6 +15,7 @@ import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PostPolicy;
+import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.Result;
 import io.minio.messages.Item;
@@ -23,6 +24,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayInputStream;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -212,6 +214,35 @@ public class MinioUploadObjects implements UploadObjects {
         } catch (Exception ex) {
             log.error("Failed to compose object {} from {} chunks", trimmedTarget, chunks.size(), ex);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "服务端合并分片失败");
+        }
+    }
+
+    @Override
+    public void putObject(String objectKey, byte[] data, String contentType) {
+        ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象键不能为空");
+        ThrowUtils.throwIf(data == null || data.length == 0,
+                ErrorCode.PARAMS_ERROR, "对象内容不能为空");
+        ThrowUtils.throwIf(contentType == null || contentType.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象 Content-Type 不能为空");
+
+        String trimmedKey = objectKey.trim();
+        String trimmedContentType = contentType.trim();
+        String bucket = requireBucket();
+        try (ByteArrayInputStream stream = new ByteArrayInputStream(data)) {
+            minioClient.putObject(
+                    PutObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(trimmedKey)
+                            .stream(stream, data.length, -1)
+                            .contentType(trimmedContentType)
+                            .build()
+            );
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to put object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "上传对象到存储失败");
         }
     }
 

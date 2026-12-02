@@ -1,9 +1,12 @@
 package com.mos.upload.service;
 
+import com.mos.upload.model.vo.ObjectMetadata;
 import com.mos.upload.model.vo.PresignedChunkUploadVO;
 import com.mos.upload.model.vo.UploadedChunkInfo;
 
+import java.io.InputStream;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 上传对象存储操作接口（分片预签名直传、列举、清理与存储桶检查）
@@ -39,6 +42,16 @@ public interface UploadObjects {
      * 直接上传小对象（如封面图）到对象存储
      */
     void putObject(String objectKey, byte[] data, String contentType);
+
+    /**
+     * 查询对象元数据；对象不存在时返回 empty
+     */
+    Optional<ObjectMetadata> statObject(String objectKey);
+
+    /**
+     * 按字节偏移与长度打开对象读取流（调用方负责关闭流）
+     */
+    InputStream openObjectStream(String objectKey, long offset, Long length);
 
     /**
      * 删除对象存储中的指定对象

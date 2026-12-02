@@ -3,6 +3,7 @@ package com.mos.config;
 import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
 import com.mos.upload.UploadPolicy;
+import com.mos.upload.model.vo.ObjectMetadata;
 import com.mos.upload.model.vo.PresignedChunkUploadVO;
 import com.mos.upload.model.vo.UploadedChunkInfo;
 import com.mos.upload.service.UploadObjects;
@@ -11,7 +12,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -22,6 +25,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -151,6 +155,37 @@ public class TestUploadObjectsConfig {
                     ErrorCode.PARAMS_ERROR, "对象 Content-Type 不能为空");
             objects.put(objectKey.trim(), data.clone());
             contentTypes.put(objectKey.trim(), contentType.trim());
+        }
+
+        @Override
+        public Optional<ObjectMetadata> statObject(String objectKey) {
+            ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                    ErrorCode.PARAMS_ERROR, "对象键不能为空");
+            String trimmedKey = objectKey.trim();
+            byte[] data = objects.get(trimmedKey);
+            if (data == null) {
+                return Optional.empty();
+            }
+            String contentType = contentTypes.getOrDefault(trimmedKey, "application/octet-stream");
+            return Optional.of(new ObjectMetadata(trimmedKey, data.length, contentType, md5Hex(data)));
+        }
+
+        @Override
+        public InputStream openObjectStream(String objectKey, long offset, Long length) {
+            ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                    ErrorCode.PARAMS_ERROR, "对象键不能为空");
+            ThrowUtils.throwIf(offset < 0, ErrorCode.PARAMS_ERROR, "读取偏移量不能为负数");
+            ThrowUtils.throwIf(length != null && length < 0, ErrorCode.PARAMS_ERROR, "读取长度不能为负数");
+            String trimmedKey = objectKey.trim();
+            byte[] data = objects.get(trimmedKey);
+            ThrowUtils.throwIf(data == null, ErrorCode.NOT_FOUND_ERROR, "存储对象不存在");
+            if (offset >= data.length) {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+            int start = Math.toIntExact(offset);
+            int available = data.length - start;
+            int len = length == null ? available : (int) Math.min(available, length);
+            return new ByteArrayInputStream(data, start, len);
         }
 
         @Override

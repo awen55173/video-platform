@@ -5,12 +5,14 @@ import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
 import com.mos.config.MinioConfig;
 import com.mos.upload.UploadPolicy;
+import com.mos.upload.model.vo.ObjectMetadata;
 import com.mos.upload.model.vo.PresignedChunkUploadVO;
 import com.mos.upload.model.vo.UploadedChunkInfo;
 import com.mos.upload.service.UploadObjects;
 import io.minio.BucketExistsArgs;
 import io.minio.ComposeObjectArgs;
 import io.minio.ComposeSource;
+import io.minio.GetObjectArgs;
 import io.minio.ListObjectsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -18,6 +20,9 @@ import io.minio.PostPolicy;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
 import io.minio.Result;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
+import io.minio.errors.ErrorResponseException;
 import io.minio.messages.Item;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -25,6 +30,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -35,6 +41,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 /**
@@ -243,6 +250,77 @@ public class MinioUploadObjects implements UploadObjects {
         } catch (Exception ex) {
             log.error("Failed to put object {}", trimmedKey, ex);
             throw new BusinessException(ErrorCode.OPERATION_ERROR, "上传对象到存储失败");
+        }
+    }
+
+    @Override
+    public Optional<ObjectMetadata> statObject(String objectKey) {
+        ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象键不能为空");
+        String trimmedKey = objectKey.trim();
+        String bucket = requireBucket();
+        try {
+            StatObjectResponse stat = minioClient.statObject(
+                    StatObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(trimmedKey)
+                            .build()
+            );
+            return Optional.of(new ObjectMetadata(
+                    trimmedKey,
+                    stat.size(),
+                    stat.contentType(),
+                    stripQuotes(stat.etag())
+            ));
+        } catch (ErrorResponseException ex) {
+            String code = ex.errorResponse() != null ? ex.errorResponse().code() : null;
+            int httpStatus = ex.response() != null ? ex.response().code() : 0;
+            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)
+                    || "NoSuchBucket".equals(code) || httpStatus == 404) {
+                return Optional.empty();
+            }
+            log.error("Failed to stat object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "读取存储对象元数据失败");
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to stat object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "读取存储对象元数据失败");
+        }
+    }
+
+    @Override
+    public InputStream openObjectStream(String objectKey, long offset, Long length) {
+        ThrowUtils.throwIf(objectKey == null || objectKey.isBlank(),
+                ErrorCode.PARAMS_ERROR, "对象键不能为空");
+        ThrowUtils.throwIf(offset < 0, ErrorCode.PARAMS_ERROR, "读取偏移量不能为负数");
+        ThrowUtils.throwIf(length != null && length < 0, ErrorCode.PARAMS_ERROR, "读取长度不能为负数");
+
+        String trimmedKey = objectKey.trim();
+        String bucket = requireBucket();
+        try {
+            GetObjectArgs.Builder builder = GetObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(trimmedKey)
+                    .offset(offset);
+            if (length != null) {
+                builder.length(length);
+            }
+            return minioClient.getObject(builder.build());
+        } catch (ErrorResponseException ex) {
+            String code = ex.errorResponse() != null ? ex.errorResponse().code() : null;
+            int httpStatus = ex.response() != null ? ex.response().code() : 0;
+            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)
+                    || "NoSuchBucket".equals(code) || httpStatus == 404) {
+                throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, "存储对象不存在");
+            }
+            log.error("Failed to open stream for object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "读取存储对象流失败");
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to open stream for object {}", trimmedKey, ex);
+            throw new BusinessException(ErrorCode.OPERATION_ERROR, "读取存储对象流失败");
         }
     }
 

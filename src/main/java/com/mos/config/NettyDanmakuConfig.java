@@ -34,6 +34,12 @@ public class NettyDanmakuConfig {
     @Value("${mos.danmaku.netty.max-frame-payload-length}")
     private Integer maxFramePayloadLength;
 
+    @Value("${mos.danmaku.netty.business-threads}")
+    private Integer businessThreads;
+
+    @Value("${mos.danmaku.netty.business-queue-capacity}")
+    private Integer businessQueueCapacity;
+
     @Value("${mos.danmaku.netty.shutdown-quiet-period-seconds}")
     private Integer shutdownQuietPeriodSeconds;
 
@@ -58,6 +64,10 @@ public class NettyDanmakuConfig {
                 ErrorCode.PARAMS_ERROR, "HTTP 聚合最大字节数不能小于 1024");
         ThrowUtils.throwIf(maxFramePayloadLength == null || maxFramePayloadLength < 1024,
                 ErrorCode.PARAMS_ERROR, "WebSocket 单帧最大字节数不能小于 1024");
+        ThrowUtils.throwIf(businessThreads == null || businessThreads < 1,
+                ErrorCode.PARAMS_ERROR, "业务处理线程数必须大于等于 1");
+        ThrowUtils.throwIf(businessQueueCapacity == null || businessQueueCapacity < 1,
+                ErrorCode.PARAMS_ERROR, "业务处理队列容量必须大于等于 1");
         ThrowUtils.throwIf(shutdownQuietPeriodSeconds == null || shutdownQuietPeriodSeconds < 0,
                 ErrorCode.PARAMS_ERROR, "优雅关闭静默期不能为负数");
         ThrowUtils.throwIf(shutdownTimeoutSeconds == null || shutdownTimeoutSeconds < 1,

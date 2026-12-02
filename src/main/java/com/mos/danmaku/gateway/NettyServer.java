@@ -63,6 +63,7 @@ public class NettyServer {
         if (!started.compareAndSet(false, true)) {
             return;
         }
+        danmakuHandler.initBusinessExecutor();
         Thread launcher = new Thread(this::runServer, "mos-danmaku-netty-launcher");
         launcher.setDaemon(false);
         launcher.start();
@@ -104,6 +105,7 @@ public class NettyServer {
             ch.close().awaitUninterruptibly(config.getShutdownTimeoutSeconds(), TimeUnit.SECONDS);
         }
         roomManager.closeAllRooms();
+        danmakuHandler.shutdownBusinessExecutor();
         int quiet = config.getShutdownQuietPeriodSeconds();
         int timeout = config.getShutdownTimeoutSeconds();
         EventLoopGroup worker = this.workerGroup;

@@ -92,5 +92,7 @@ mos:
       worker-threads: ${MOS_DANMAKU_WORKER_THREADS:0}
       max-http-content-length: ${MOS_DANMAKU_MAX_HTTP_CONTENT_LENGTH:65536}
       max-frame-payload-length: ${MOS_DANMAKU_MAX_FRAME_PAYLOAD_LENGTH:16384}
+      business-threads: ${MOS_DANMAKU_BUSINESS_THREADS:4}
+      business-queue-capacity: ${MOS_DANMAKU_BUSINESS_QUEUE_CAPACITY:1024}
       shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
       shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}

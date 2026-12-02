@@ -5,13 +5,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.config.NettyDanmakuConfig;
+import com.mos.danmaku.service.DanmakuPublisher;
+import com.mos.infra.IdGenerator;
+import com.mos.security.SessionAuthentication;
+import com.mos.video.service.VideoLookup;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -33,6 +41,11 @@ class NettyServerTest {
             .withInitializer(context ->
                     context.getBeanFactory().setConversionService(ApplicationConversionService.getSharedInstance()))
             .withBean(ObjectMapper.class, ObjectMapper::new)
+            .withBean(SessionAuthentication.class, () -> Mockito.mock(SessionAuthentication.class))
+            .withBean(VideoLookup.class, () -> Mockito.mock(VideoLookup.class))
+            .withBean(IdGenerator.class, () -> new IdGenerator(1, 1))
+            .withBean(DanmakuPublisher.class, () -> Mockito.mock(DanmakuPublisher.class))
+            .withBean(Clock.class, () -> Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC))
             .withUserConfiguration(
                     NettyDanmakuConfig.class,
                     DanmakuRoomManager.class,
@@ -47,6 +60,8 @@ class NettyServerTest {
                     "mos.danmaku.netty.worker-threads=2",
                     "mos.danmaku.netty.max-http-content-length=65536",
                     "mos.danmaku.netty.max-frame-payload-length=16384",
+                    "mos.danmaku.netty.business-threads=4",
+                    "mos.danmaku.netty.business-queue-capacity=1024",
                     "mos.danmaku.netty.shutdown-quiet-period-seconds=0",
                     "mos.danmaku.netty.shutdown-timeout-seconds=2"
             );
@@ -65,6 +80,8 @@ class NettyServerTest {
             assertEquals(2, cfg.getWorkerThreads());
             assertEquals(65536, cfg.getMaxHttpContentLength());
             assertEquals(16384, cfg.getMaxFramePayloadLength());
+            assertEquals(4, cfg.getBusinessThreads());
+            assertEquals(1024, cfg.getBusinessQueueCapacity());
             cfg.validateProperties();
         });
     }
@@ -90,13 +107,29 @@ class NettyServerTest {
         NettyDanmakuConfig badFrame = validConfig();
         badFrame.setMaxFramePayloadLength(512);
         assertParamsError(badFrame::validateProperties);
+
+        NettyDanmakuConfig badBizThreads = validConfig();
+        badBizThreads.setBusinessThreads(0);
+        assertParamsError(badBizThreads::validateProperties);
+
+        NettyDanmakuConfig badBizQueue = validConfig();
+        badBizQueue.setBusinessQueueCapacity(0);
+        assertParamsError(badBizQueue::validateProperties);
     }
 
     @Test
     void bindsRoomsPushesOnlineCountsIsolatesRoomsAndClosesInvalidPaths() throws Exception {
         NettyDanmakuConfig cfg = validConfig();
         DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
-        DanmakuHandler handler = new DanmakuHandler(cfg, roomManager, objectMapper);
+        DanmakuHandler handler = new DanmakuHandler(
+                cfg,
+                roomManager,
+                objectMapper,
+                Mockito.mock(SessionAuthentication.class),
+                Mockito.mock(VideoLookup.class),
+                new IdGenerator(1, 1),
+                Mockito.mock(DanmakuPublisher.class),
+                Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC));
         NettyServer server = new NettyServer(cfg, roomManager, handler);
 
         server.start();
@@ -205,6 +238,8 @@ class NettyServerTest {
         cfg.setWorkerThreads(1);
         cfg.setMaxHttpContentLength(65536);
         cfg.setMaxFramePayloadLength(16384);
+        cfg.setBusinessThreads(2);
+        cfg.setBusinessQueueCapacity(64);
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
         return cfg;

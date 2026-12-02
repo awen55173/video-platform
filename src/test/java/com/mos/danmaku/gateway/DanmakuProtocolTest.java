@@ -39,4 +39,16 @@ class DanmakuProtocolTest {
                     "Expected empty for uri: " + uri);
         }
     }
+
+    @Test
+    void normalizesValidColorsAndRejectsInvalidColors() {
+        assertEquals(Optional.of("#FFFFFF"), DanmakuProtocol.normalizeColor(null));
+        assertEquals(Optional.of("#FFFFFF"), DanmakuProtocol.normalizeColor("   "));
+        assertEquals(Optional.of("#A1B2C3"), DanmakuProtocol.normalizeColor(" #a1b2c3 "));
+
+        for (String badColor : new String[]{"FFFFFF", "#FFF", "#12345G", "#1234567", "red"}) {
+            assertTrue(DanmakuProtocol.normalizeColor(badColor).isEmpty(),
+                    "Expected empty for color: " + badColor);
+        }
+    }
 }

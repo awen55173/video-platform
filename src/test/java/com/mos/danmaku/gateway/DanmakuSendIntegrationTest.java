@@ -1,0 +1,371 @@
+package com.mos.danmaku.gateway;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mos.common.BusinessException;
+import com.mos.common.ErrorCode;
+import com.mos.config.NettyDanmakuConfig;
+import com.mos.danmaku.model.event.DanmakuEvent;
+import com.mos.danmaku.service.DanmakuPublisher;
+import com.mos.infra.IdGenerator;
+import com.mos.security.SessionAuthentication;
+import com.mos.video.model.entity.Video;
+import com.mos.video.service.VideoLookup;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class DanmakuSendIntegrationTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final Instant fixedNow = Instant.parse("2026-12-02T10:15:30Z");
+
+    @Test
+    void publishesBeforeBroadcastsAndStripsAuthorizationAcrossRoom() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+        IdGenerator idGenerator = new IdGenerator(1, 1);
+
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+
+        NettyServer server = startServer(auth, videoLookup, idGenerator, publisher, 2, 64);
+        try {
+            HttpClient client = HttpClient.newHttpClient();
+            int port = server.getBoundPort();
+
+            // 发送方、同房间游客观察者、以及另一个房间的观察者
+            TestClient sender = connect(client, port, "/ws/bulletScreen/200001");
+            assertNotNull(sender.messages.poll(5, TimeUnit.SECONDS));
+
+            TestClient guestWatcher = connect(client, port, "/ws/bulletScreen/200001");
+            assertNotNull(sender.messages.poll(5, TimeUnit.SECONDS));
+            assertNotNull(guestWatcher.messages.poll(5, TimeUnit.SECONDS));
+
+            TestClient otherRoomWatcher = connect(client, port, "/ws/bulletScreen/200002");
+            assertNotNull(otherRoomWatcher.messages.poll(5, TimeUnit.SECONDS));
+
+            String payload = """
+                    {
+                      "authorization": "Bearer valid-token",
+                      "userId": "1001",
+                      "videoId": 200001,
+                      "content": "  前方高能  ",
+                      "playbackTime": 12.5,
+                      "color": "#a1b2c3"
+                    }
+                    """;
+            sender.ws.sendText(payload, true).get(5, TimeUnit.SECONDS);
+
+            String broadcastToSender = sender.messages.poll(5, TimeUnit.SECONDS);
+            String broadcastToGuest = guestWatcher.messages.poll(5, TimeUnit.SECONDS);
+            assertNotNull(broadcastToSender);
+            assertNotNull(broadcastToGuest);
+            assertEquals(broadcastToSender, broadcastToGuest);
+            assertNull(otherRoomWatcher.messages.poll(150, TimeUnit.MILLISECONDS));
+
+            // 广播报文绝不能泄露 authorization/token
+            assertFalse(broadcastToSender.contains("valid-token"));
+            assertFalse(broadcastToSender.contains("authorization"));
+
+            JsonNode root = objectMapper.readTree(broadcastToSender);
+            assertEquals(DanmakuProtocol.TYPE_DANMAKU_BATCH, root.get("type").asInt());
+            JsonNode item = root.get("data").get(0);
+            assertEquals("1001", item.get("userId").asText());
+            assertEquals("前方高能", item.get("text").asText());
+            assertEquals("#A1B2C3", item.get("color").asText());
+            assertEquals(12.5, item.get("playbackTime").asDouble());
+            assertTrue(Long.parseLong(item.get("bulletId").asText()) > 0);
+
+            ArgumentCaptor<DanmakuEvent> eventCaptor = ArgumentCaptor.forClass(DanmakuEvent.class);
+            verify(publisher, times(1)).publish(eventCaptor.capture());
+            DanmakuEvent published = eventCaptor.getValue();
+            assertEquals(Long.parseLong(item.get("bulletId").asText()), published.bulletId());
+            assertEquals(200001L, published.videoId());
+            assertEquals(1001L, published.userId());
+            assertEquals("前方高能", published.content());
+            assertEquals("#A1B2C3", published.color());
+            assertEquals(12.5, published.playbackTime());
+            assertEquals(fixedNow, published.createdAt());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void returns401OnInvalidAuthAndKeepsConnectionOpen() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer expired-token")).thenReturn(Optional.empty());
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 2, 64);
+        try {
+            TestClient client = connect(HttpClient.newHttpClient(), server.getBoundPort(), "/ws/bulletScreen/200001");
+            assertNotNull(client.messages.poll(5, TimeUnit.SECONDS));
+
+            // 过期 token -> 401 且连接不断开
+            client.ws.sendText("""
+                    {"authorization":"Bearer expired-token","content":"hi","playbackTime":1.0}
+                    """, true).get(5, TimeUnit.SECONDS);
+
+            JsonNode authErr = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
+            assertEquals(DanmakuProtocol.TYPE_AUTH_EXPIRED, authErr.get("type").asInt());
+            assertFalse(client.closeCodeFuture.isDone());
+            verify(publisher, never()).publish(any());
+
+            // 使用同一连接换新 token 后可继续发送
+            client.ws.sendText("""
+                    {"authorization":"Bearer valid-token","content":"recovered","playbackTime":2.0}
+                    """, true).get(5, TimeUnit.SECONDS);
+
+            JsonNode okNode = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
+            assertEquals(DanmakuProtocol.TYPE_DANMAKU_BATCH, okNode.get("type").asInt());
+            assertEquals("recovered", okNode.get("data").get(0).get("text").asText());
+            assertEquals("#FFFFFF", okNode.get("data").get(0).get("color").asText());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void validatesStrictJsonIdsFieldsAndPublishFailureWithoutBroadcast() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+        when(videoLookup.requirePublished(200002L))
+                .thenThrow(new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在或未发布"));
+
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 2, 64);
+        try {
+            HttpClient httpClient = HttpClient.newHttpClient();
+            int port = server.getBoundPort();
+
+            TestClient client = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(client.messages.poll(5, TimeUnit.SECONDS));
+
+            TestClient watcher = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(client.messages.poll(5, TimeUnit.SECONDS));
+            assertNotNull(watcher.messages.poll(5, TimeUnit.SECONDS));
+
+            // 1) 重复键 JSON
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"a","content":"b","playbackTime":1}
+                    """);
+            // 2) 尾部残留 token
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"a","playbackTime":1} trailing
+                    """);
+            // 3) userId 不一致
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","userId":"9999","content":"a","playbackTime":1}
+                    """);
+            // 4) videoId 与连接房间不一致
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","videoId":"200002","content":"a","playbackTime":1}
+                    """);
+            // 5) 非法颜色
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"a","playbackTime":1,"color":"red"}
+                    """);
+            // 6) 负数时间点
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"a","playbackTime":-0.1}
+                    """);
+            // 7) 空白内容
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"   ","playbackTime":1}
+                    """);
+
+            // 8) 视频不存在或未发布
+            TestClient unpublishedRoomClient = connect(httpClient, port, "/ws/bulletScreen/200002");
+            assertNotNull(unpublishedRoomClient.messages.poll(5, TimeUnit.SECONDS));
+            assertErrorFrame(unpublishedRoomClient, """
+                    {"authorization":"Bearer valid-token","content":"a","playbackTime":1}
+                    """);
+
+            // 9) 发布器抛异常 -> 返回 400 且绝不广播给观察者
+            doThrow(new RuntimeException("broker down")).when(publisher).publish(any());
+            assertErrorFrame(client, """
+                    {"authorization":"Bearer valid-token","content":"cannot broadcast","playbackTime":3}
+                    """);
+            assertNull(watcher.messages.poll(150, TimeUnit.MILLISECONDS));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void rejectsOverflowWithBusyErrorUnderBackpressure() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+
+        CountDownLatch inWorkerLatch = new CountDownLatch(1);
+        CountDownLatch releaseWorkerLatch = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            inWorkerLatch.countDown();
+            if (!releaseWorkerLatch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting for release");
+            }
+            return null;
+        }).when(publisher).publish(any());
+
+        // 1 个业务线程 + 容量 1 的队列 -> 第 1 条执行中，第 2 条占满队列，第 3 条立即背压拒绝
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 1, 1);
+        try {
+            TestClient client = connect(HttpClient.newHttpClient(), server.getBoundPort(), "/ws/bulletScreen/200001");
+            assertNotNull(client.messages.poll(5, TimeUnit.SECONDS));
+
+            String validFrame = """
+                    {"authorization":"Bearer valid-token","content":"busy test","playbackTime":1.0}
+                    """;
+            client.ws.sendText(validFrame, true).get(5, TimeUnit.SECONDS);
+            assertTrue(inWorkerLatch.await(5, TimeUnit.SECONDS));
+
+            // 第 2 条进入容量为 1 的队列
+            client.ws.sendText(validFrame, true).get(5, TimeUnit.SECONDS);
+            // 第 3 条溢出，立即触发服务繁忙 400
+            client.ws.sendText(validFrame, true).get(5, TimeUnit.SECONDS);
+
+            boolean sawBusy = false;
+            int batchCount = 0;
+            // 第 3 条会立即以 400 返回，释放门栓后前两条再广播
+            JsonNode firstResp = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
+            if (firstResp.get("type").asInt() == DanmakuProtocol.TYPE_ERROR) {
+                sawBusy = firstResp.get("data").asText().contains("服务繁忙");
+            }
+            assertTrue(sawBusy, "Expected immediate busy rejection 400 before releasing worker");
+
+            releaseWorkerLatch.countDown();
+            for (int i = 0; i < 2; i++) {
+                JsonNode node = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
+                if (node.get("type").asInt() == DanmakuProtocol.TYPE_DANMAKU_BATCH) {
+                    batchCount++;
+                }
+            }
+            assertEquals(2, batchCount);
+        } finally {
+            releaseWorkerLatch.countDown();
+            server.stop();
+        }
+    }
+
+    private void assertErrorFrame(TestClient client, String payload) throws Exception {
+        client.ws.sendText(payload, true).get(5, TimeUnit.SECONDS);
+        String resp = client.messages.poll(5, TimeUnit.SECONDS);
+        assertNotNull(resp);
+        JsonNode node = objectMapper.readTree(resp);
+        assertEquals(DanmakuProtocol.TYPE_ERROR, node.get("type").asInt());
+    }
+
+    private NettyServer startServer(
+            SessionAuthentication auth,
+            VideoLookup videoLookup,
+            IdGenerator idGenerator,
+            DanmakuPublisher publisher,
+            int businessThreads,
+            int businessQueueCapacity) throws InterruptedException {
+        NettyDanmakuConfig cfg = new NettyDanmakuConfig();
+        cfg.setHost("127.0.0.1");
+        cfg.setPort(0);
+        cfg.setWebsocketPath("/ws/bulletScreen");
+        cfg.setBossThreads(1);
+        cfg.setWorkerThreads(1);
+        cfg.setMaxHttpContentLength(65536);
+        cfg.setMaxFramePayloadLength(16384);
+        cfg.setBusinessThreads(businessThreads);
+        cfg.setBusinessQueueCapacity(businessQueueCapacity);
+        cfg.setShutdownQuietPeriodSeconds(0);
+        cfg.setShutdownTimeoutSeconds(2);
+
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
+        DanmakuHandler handler = new DanmakuHandler(
+                cfg,
+                roomManager,
+                objectMapper,
+                auth,
+                videoLookup,
+                idGenerator,
+                publisher,
+                Clock.fixed(fixedNow, ZoneOffset.UTC));
+        NettyServer server = new NettyServer(cfg, roomManager, handler);
+        server.start();
+        assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
+        return server;
+    }
+
+    private TestClient connect(HttpClient client, int port, String path) throws Exception {
+        BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+        CompletableFuture<Integer> closeCodeFuture = new CompletableFuture<>();
+        WebSocket ws = client.newWebSocketBuilder()
+                .buildAsync(
+                        URI.create("ws://127.0.0.1:" + port + path),
+                        new WebSocket.Listener() {
+                            private final StringBuilder buffer = new StringBuilder();
+
+                            @Override
+                            public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                                buffer.append(data);
+                                if (last) {
+                                    messages.offer(buffer.toString());
+                                    buffer.setLength(0);
+                                }
+                                webSocket.request(1);
+                                return CompletableFuture.completedFuture(null);
+                            }
+
+                            @Override
+                            public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+                                closeCodeFuture.complete(statusCode);
+                                return CompletableFuture.completedFuture(null);
+                            }
+                        })
+                .get(10, TimeUnit.SECONDS);
+        return new TestClient(ws, messages, closeCodeFuture);
+    }
+
+    private record TestClient(
+            WebSocket ws,
+            BlockingQueue<String> messages,
+            CompletableFuture<Integer> closeCodeFuture
+    ) {
+    }
+}

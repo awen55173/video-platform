@@ -1,5 +1,7 @@
 package com.mos.upload.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
@@ -20,6 +22,7 @@ import com.mos.upload.repository.FileRecordMapper;
 import com.mos.upload.repository.UploadSessionMapper;
 import com.mos.upload.service.UploadObjects;
 import com.mos.upload.service.UploadSessions;
+import com.mos.user.model.entity.User;
 import com.mos.user.repository.UserMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +32,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,17 +83,28 @@ public class UploadSessionsImpl implements UploadSessions {
         uploadObjects.ensureBucketExists();
 
         UploadSession session = transactionOperations.execute(status -> {
-            Long lockedUserId = userMapper.selectIdForUpdate(userId);
-            ThrowUtils.throwIf(lockedUserId == null, ErrorCode.NOT_FOUND_ERROR, "用户不存在");
+            User lockedUser = userMapper.selectOne(
+                    new LambdaQueryWrapper<User>()
+                            .select(User::getUserId)
+                            .eq(User::getUserId, userId)
+                            .last("FOR UPDATE")
+            );
+            ThrowUtils.throwIf(lockedUser == null, ErrorCode.NOT_FOUND_ERROR, "用户不存在");
 
             LocalDateTime now = utcNow();
-            UploadSession reusable = uploadSessionMapper.selectReusableSession(
-                    userId, fileHash, sizeBytes, fileType, now);
+            UploadSession reusable = findReusableSession(userId, fileHash, sizeBytes, fileType, now);
             if (reusable != null) {
                 return reusable;
             }
 
-            int activeCount = uploadSessionMapper.countActiveSessions(userId, now);
+            long activeCount = uploadSessionMapper.selectCount(
+                    new LambdaQueryWrapper<UploadSession>()
+                            .eq(UploadSession::getOwnerId, userId)
+                            .in(UploadSession::getStatus,
+                                    UploadStatus.UPLOADING.name(),
+                                    UploadStatus.MERGING.name())
+                            .gt(UploadSession::getExpiresAt, now)
+            );
             ThrowUtils.throwIf(activeCount >= UploadPolicy.MAX_ACTIVE_SESSIONS_PER_USER,
                     ErrorCode.TOO_MANY_REQUESTS, "同时进行的上传任务已达上限");
 
@@ -218,6 +233,32 @@ public class UploadSessionsImpl implements UploadSessions {
         );
     }
 
+    private UploadSession findReusableSession(
+            long userId, String fileHash, long sizeBytes, String fileType, LocalDateTime now) {
+        List<UploadSession> candidates = uploadSessionMapper.selectList(
+                new LambdaQueryWrapper<UploadSession>()
+                        .eq(UploadSession::getOwnerId, userId)
+                        .eq(UploadSession::getFileHash, fileHash)
+                        .eq(UploadSession::getSizeBytes, sizeBytes)
+                        .eq(UploadSession::getFileType, fileType)
+                        .gt(UploadSession::getExpiresAt, now)
+                        .orderByDesc(UploadSession::getCreateTime)
+        );
+        return candidates.stream()
+                .min(Comparator.comparingInt((UploadSession s) -> reusePriority(s.getStatus())))
+                .orElse(null);
+    }
+
+    private int reusePriority(String status) {
+        if (UploadStatus.COMPLETE.name().equals(status)) {
+            return 0;
+        }
+        if (UploadStatus.MERGING.name().equals(status)) {
+            return 1;
+        }
+        return 2;
+    }
+
     private MergeClaim claimMerge(String uploadId, long userId) {
         UploadSession session = requireOwnedSession(uploadId, userId, true);
         if (UploadStatus.COMPLETE.name().equals(session.getStatus())) {
@@ -236,13 +277,20 @@ public class UploadSessionsImpl implements UploadSessions {
         long currentFence = session.getFence() == null ? 0L : session.getFence();
         long newFence = currentFence + 1L;
         LocalDateTime leaseUntil = now.plus(UploadPolicy.MERGE_LEASE_TTL);
-        int updated = uploadSessionMapper.updateToMerging(session.getUploadId(), newFence, leaseUntil, now);
+        int updated = uploadSessionMapper.update(null,
+                new LambdaUpdateWrapper<UploadSession>()
+                        .eq(UploadSession::getUploadId, session.getUploadId())
+                        .set(UploadSession::getStatus, UploadStatus.MERGING.name())
+                        .set(UploadSession::getFence, newFence)
+                        .set(UploadSession::getLeaseUntil, leaseUntil)
+                        .set(UploadSession::getUpdateTime, now)
+        );
         ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "抢占合并状态失败");
         return MergeClaim.acquired(session, newFence);
     }
 
     private boolean finalizeMerge(UploadSession session, long expectedFence, String fileUrl) {
-        UploadSession latest = uploadSessionMapper.selectByIdForUpdate(session.getUploadId());
+        UploadSession latest = selectSessionByIdForUpdate(session.getUploadId());
         LocalDateTime commitNow = utcNow();
         if (latest == null
                 || !UploadStatus.MERGING.name().equals(latest.getStatus())
@@ -252,7 +300,16 @@ public class UploadSessionsImpl implements UploadSessions {
             return false;
         }
 
-        int updated = uploadSessionMapper.completeMerge(session.getUploadId(), expectedFence, fileUrl, commitNow);
+        int updated = uploadSessionMapper.update(null,
+                new LambdaUpdateWrapper<UploadSession>()
+                        .eq(UploadSession::getUploadId, session.getUploadId())
+                        .eq(UploadSession::getStatus, UploadStatus.MERGING.name())
+                        .eq(UploadSession::getFence, expectedFence)
+                        .set(UploadSession::getStatus, UploadStatus.COMPLETE.name())
+                        .set(UploadSession::getLeaseUntil, null)
+                        .set(UploadSession::getFileUrl, fileUrl)
+                        .set(UploadSession::getUpdateTime, commitNow)
+        );
         if (updated != 1) {
             return false;
         }
@@ -291,8 +348,15 @@ public class UploadSessionsImpl implements UploadSessions {
 
     private void revertToUploadingQuietly(String uploadId, long expectedFence) {
         try {
-            transactionOperations.executeWithoutResult(
-                    status -> uploadSessionMapper.revertToUploading(uploadId, expectedFence, utcNow()));
+            transactionOperations.executeWithoutResult(status -> uploadSessionMapper.update(null,
+                    new LambdaUpdateWrapper<UploadSession>()
+                            .eq(UploadSession::getUploadId, uploadId)
+                            .eq(UploadSession::getStatus, UploadStatus.MERGING.name())
+                            .eq(UploadSession::getFence, expectedFence)
+                            .set(UploadSession::getStatus, UploadStatus.UPLOADING.name())
+                            .set(UploadSession::getLeaseUntil, null)
+                            .set(UploadSession::getUpdateTime, utcNow())
+            ));
         } catch (Exception ex) {
             log.warn("Failed to revert upload session {} (fence={}) back to UPLOADING", uploadId, expectedFence, ex);
         }
@@ -306,11 +370,19 @@ public class UploadSessionsImpl implements UploadSessions {
         }
     }
 
+    private UploadSession selectSessionByIdForUpdate(String uploadId) {
+        return uploadSessionMapper.selectOne(
+                new LambdaQueryWrapper<UploadSession>()
+                        .eq(UploadSession::getUploadId, uploadId)
+                        .last("FOR UPDATE")
+        );
+    }
+
     private UploadSession requireOwnedSession(String uploadId, long userId, boolean forUpdate) {
         ThrowUtils.throwIf(uploadId == null || uploadId.isBlank(), ErrorCode.PARAMS_ERROR, "上传会话 ID 不能为空");
         String trimmedId = uploadId.trim();
         UploadSession session = forUpdate
-                ? uploadSessionMapper.selectByIdForUpdate(trimmedId)
+                ? selectSessionByIdForUpdate(trimmedId)
                 : uploadSessionMapper.selectById(trimmedId);
         ThrowUtils.throwIf(session == null, ErrorCode.NOT_FOUND_ERROR, "上传会话不存在");
         ThrowUtils.throwIf(!Long.valueOf(userId).equals(session.getOwnerId()),

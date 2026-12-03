@@ -47,6 +47,13 @@ public final class RedisConstants {
     public static final Duration FOLLOW_RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
     public static final Duration FOLLOW_RATE_LIMIT_TTL = Duration.ofSeconds(80);
 
+    // ===== 弹幕历史窗口缓存 =====
+    public static final Duration BULLET_WINDOW_CACHE_TTL = Duration.ofMinutes(10);
+
+    public static String bulletWindowKey(long videoId, int bucket) {
+        return "video:" + videoId + ":bullets:window:" + bucket;
+    }
+
     private RedisConstants() {
     }
 }

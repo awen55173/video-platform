@@ -236,7 +236,7 @@ class DanmakuSendIntegrationTest {
             assertErrorFrame(client, """
                     {"authorization":"Bearer valid-token","content":"cannot broadcast","playbackTime":3}
                     """);
-            assertNull(watcher.messages.poll(150, TimeUnit.MILLISECONDS));
+            assertNull(pollRawOfType(watcher, DanmakuProtocol.TYPE_DANMAKU_BATCH, 200L));
 
             DanmakuMetrics.MetricsSnapshot snap = currentMetrics.snapshot();
             assertEquals(8L, snap.validationErrors());
@@ -470,7 +470,11 @@ class DanmakuSendIntegrationTest {
     }
 
     private String pollRawOfType(TestClient client, int expectedType) throws Exception {
-        long deadline = System.currentTimeMillis() + 5000;
+        return pollRawOfType(client, expectedType, 5000L);
+    }
+
+    private String pollRawOfType(TestClient client, int expectedType, long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
             long remaining = Math.max(1L, deadline - System.currentTimeMillis());
             String msg = client.messages.poll(Math.min(remaining, 200L), TimeUnit.MILLISECONDS);

@@ -4,19 +4,28 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.config.RocketMqDanmakuConfig;
 import com.mos.danmaku.model.event.DanmakuEvent;
 import com.mos.danmaku.service.BulletIngestionService;
 import com.mos.danmaku.service.BulletIngestionService.BatchPersistResult;
 import com.mos.danmaku.service.impl.BulletIngestionServiceImpl;
+import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyContext;
+import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.common.message.MessageExt;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,46 +52,113 @@ class DanmakuConsumerTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withBean(ObjectMapper.class, () -> objectMapper)
             .withBean(BulletIngestionService.class, () -> Mockito.mock(BulletIngestionService.class))
-            .withUserConfiguration(DanmakuConsumer.class);
+            .withUserConfiguration(RocketMqDanmakuConfig.class, DanmakuConsumer.class)
+            .withPropertyValues(
+                    "mos.danmaku.mq.topic=mos-danmaku",
+                    "mos.danmaku.mq.consumer-group=mos-danmaku-consumer",
+                    "mos.danmaku.mq.send-timeout-ms=3000",
+                    "mos.danmaku.mq.consume-batch-size=50",
+                    "mos.danmaku.mq.consume-threads=4",
+                    "mos.danmaku.mq.pull-interval-ms=200"
+            );
 
     @Test
-    void consumesValidMessageAndDelegatesToIngestionService() throws Exception {
+    void configuresPushConsumerBatchParametersAndRegistersConcurrentListener() throws Exception {
+        BulletIngestionService ingestionService = mock(BulletIngestionService.class);
+        when(ingestionService.persistBatch(anyList()))
+                .thenAnswer(inv -> {
+                    List<?> list = inv.getArgument(0);
+                    return new BatchPersistResult(list.size(), list.size(), 0, 0, 0);
+                });
+
+        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
+        DefaultMQPushConsumer pushConsumer = mock(DefaultMQPushConsumer.class);
+
+        consumer.prepareStart(pushConsumer);
+
+        verify(pushConsumer).setConsumeMessageBatchMaxSize(50);
+        verify(pushConsumer).setPullBatchSize(50);
+        verify(pushConsumer).setConsumeThreadMin(4);
+        verify(pushConsumer).setConsumeThreadMax(4);
+        verify(pushConsumer).setPullInterval(200L);
+
+        ArgumentCaptor<MessageListenerConcurrently> listenerCaptor =
+                ArgumentCaptor.forClass(MessageListenerConcurrently.class);
+        verify(pushConsumer).registerMessageListener(listenerCaptor.capture());
+        MessageListenerConcurrently listener = listenerCaptor.getValue();
+
+        Instant now = Instant.parse("2026-12-03T07:30:00Z");
+        List<MessageExt> msgs = List.of(
+                messageExt(new DanmakuEvent(1001L, 200001L, 101L, "m1", "#FFFFFF", 1.0, now)),
+                messageExt(new DanmakuEvent(1002L, 200001L, 102L, "m2", "#FF0000", 2.0, now)),
+                messageExt(new DanmakuEvent(1003L, 200001L, 103L, "m3", "#00FF00", 3.0, now))
+        );
+
+        ConsumeConcurrentlyStatus status = listener.consumeMessage(msgs, mock(ConsumeConcurrentlyContext.class));
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, status);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<DanmakuEvent>> batchCaptor = ArgumentCaptor.forClass(List.class);
+        verify(ingestionService, times(1)).persistBatch(batchCaptor.capture());
+        assertEquals(3, batchCaptor.getValue().size());
+        assertEquals(1001L, batchCaptor.getValue().get(0).bulletId());
+        assertEquals(1003L, batchCaptor.getValue().get(2).bulletId());
+    }
+
+    @Test
+    void handlesEmptyOversizedAndFailingBatchesInConcurrentListener() throws Exception {
+        BulletIngestionService ingestionService = mock(BulletIngestionService.class);
+        when(ingestionService.persistBatch(anyList()))
+                .thenAnswer(inv -> {
+                    List<?> list = inv.getArgument(0);
+                    return new BatchPersistResult(list.size(), list.size(), 0, 0, 0);
+                });
+
+        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
+        ConsumeConcurrentlyContext ctx = mock(ConsumeConcurrentlyContext.class);
+
+        // 空批直接返回成功且不调用入库
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, consumer.consumeBatch(List.of(), ctx));
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, consumer.consumeBatch(null, ctx));
+        verify(ingestionService, never()).persistBatch(anyList());
+
+        // 超过 50 条的投递会自动拆分为 <=50 的分片（55 -> 50 + 5）
+        Instant now = Instant.parse("2026-12-03T07:31:00Z");
+        List<MessageExt> oversized = new ArrayList<>();
+        for (int i = 1; i <= 55; i++) {
+            oversized.add(messageExt(new DanmakuEvent(2000L + i, 200001L, 101L, "m" + i, "#FFFFFF", i, now)));
+        }
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, consumer.consumeBatch(oversized, ctx));
+        verify(ingestionService, times(2)).persistBatch(anyList());
+
+        // 非法 JSON 消息体 -> RECONSUME_LATER
+        MessageExt badJson = new MessageExt();
+        badJson.setBody("{bad json".getBytes(StandardCharsets.UTF_8));
+        assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, consumer.consumeBatch(List.of(badJson), ctx));
+
+        // 入库异常 -> RECONSUME_LATER
+        when(ingestionService.persistBatch(anyList())).thenThrow(new IllegalStateException("db timeout"));
+        MessageExt valid = messageExt(new DanmakuEvent(3001L, 200001L, 101L, "valid", "#FFFFFF", 1.0, now));
+        assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, consumer.consumeBatch(List.of(valid), ctx));
+    }
+
+    @Test
+    void supportsSingleOnMessageFallbackAndRejectsMalformedJson() throws Exception {
         BulletIngestionService ingestionService = mock(BulletIngestionService.class);
         when(ingestionService.persistBatch(anyList()))
                 .thenReturn(new BatchPersistResult(1, 1, 0, 0, 0));
 
-        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService);
+        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
         DanmakuEvent event = new DanmakuEvent(
-                121860001001L,
-                200001L,
-                1001L,
-                "单条消费测试",
-                "#A1B2C3",
-                15.25,
-                Instant.parse("2026-12-03T07:00:00.250Z")
-        );
-        String json = objectMapper.writeValueAsString(event);
-
-        consumer.onMessage(json);
+                121860001001L, 200001L, 1001L, "单条兼容测试", "#A1B2C3", 15.25,
+                Instant.parse("2026-12-03T07:00:00.250Z"));
+        consumer.onMessage(objectMapper.writeValueAsString(event));
         verify(ingestionService, times(1)).persistBatch(List.of(event));
-    }
-
-    @Test
-    void rejectsEmptyOrMalformedJsonWithoutCallingIngestionAndPropagatesServiceFailure() {
-        BulletIngestionService ingestionService = mock(BulletIngestionService.class);
-        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService);
 
         for (String badMessage : new String[]{null, " ", "null", "{bad json"}) {
             BusinessException ex = assertThrows(BusinessException.class, () -> consumer.onMessage(badMessage));
             assertEquals(ErrorCode.PARAMS_ERROR.getCode(), ex.getCode());
         }
-        verify(ingestionService, never()).persistBatch(anyList());
-
-        when(ingestionService.persistBatch(anyList())).thenThrow(new IllegalStateException("db temporary error"));
-        String validJson = """
-                {"bulletId":"121860001002","videoId":"200001","userId":"1001","content":"hi","color":"#FFFFFF","playbackTime":1.0,"createdAt":"2026-12-03T07:00:00Z"}
-                """;
-        assertThrows(IllegalStateException.class, () -> consumer.onMessage(validJson));
     }
 
     @Test
@@ -102,9 +178,9 @@ class DanmakuConsumerTest {
     }
 
     @Test
-    void persistsAndHandlesIdempotentReplayAgainstH2() throws Exception {
+    void persistsBatchAndHandlesIdempotentReplayThroughRegisteredListenerOnH2() throws Exception {
         SingleConnectionDataSource ds = new SingleConnectionDataSource(
-                "jdbc:h2:mem:danmaku_consumer_step3;MODE=MySQL;DB_CLOSE_DELAY=-1", true);
+                "jdbc:h2:mem:danmaku_consumer_step4;MODE=MySQL;DB_CLOSE_DELAY=-1", true);
         try {
             JdbcTemplate jdbc = new JdbcTemplate(ds);
             jdbc.execute("CREATE TABLE IF NOT EXISTS `user` (`user_id` BIGINT PRIMARY KEY, `is_delete` TINYINT NOT NULL DEFAULT 0)");
@@ -122,19 +198,48 @@ class DanmakuConsumerTest {
             jdbc.update("INSERT INTO video_stats VALUES (200001, 0, 0, 0)");
 
             BulletIngestionService ingestionService = new BulletIngestionServiceImpl(jdbc);
-            DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService);
-            DanmakuEvent event = new DanmakuEvent(
-                    121860001009L, 200001L, 1001L, "消费入库", "#FFFFFF", 3.5, Instant.parse("2026-12-03T07:05:00Z"));
-            String json = objectMapper.writeValueAsString(event);
+            DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
+            DefaultMQPushConsumer pushConsumer = mock(DefaultMQPushConsumer.class);
+            consumer.prepareStart(pushConsumer);
 
-            consumer.onMessage(json);
-            consumer.onMessage(json);
+            ArgumentCaptor<MessageListenerConcurrently> listenerCaptor =
+                    ArgumentCaptor.forClass(MessageListenerConcurrently.class);
+            verify(pushConsumer).registerMessageListener(listenerCaptor.capture());
+            MessageListenerConcurrently listener = listenerCaptor.getValue();
 
-            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM bullet", Integer.class));
-            assertEquals(1L, jdbc.queryForObject("SELECT bullet_count FROM video_stats WHERE video_id = 200001", Long.class));
+            Instant now = Instant.parse("2026-12-03T07:35:00Z");
+            List<MessageExt> batch = List.of(
+                    messageExt(new DanmakuEvent(121860002001L, 200001L, 1001L, "批量1", "#FFFFFF", 1.0, now)),
+                    messageExt(new DanmakuEvent(121860002002L, 200001L, 1001L, "批量2", "#A1B2C3", 2.0, now))
+            );
+            ConsumeConcurrentlyContext ctx = mock(ConsumeConcurrentlyContext.class);
+
+            assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, listener.consumeMessage(batch, ctx));
+            // 重复投递整批 -> 幂等跳过，计数与版本号保持不变
+            assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, listener.consumeMessage(batch, ctx));
+
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM bullet", Integer.class));
+            assertEquals(2L, jdbc.queryForObject("SELECT bullet_count FROM video_stats WHERE video_id = 200001", Long.class));
             assertEquals(1L, jdbc.queryForObject("SELECT bullet_revision FROM video_stats WHERE video_id = 200001", Long.class));
         } finally {
             ds.destroy();
         }
+    }
+
+    private MessageExt messageExt(DanmakuEvent event) throws Exception {
+        MessageExt msg = new MessageExt();
+        msg.setBody(objectMapper.writeValueAsBytes(event));
+        return msg;
+    }
+
+    private RocketMqDanmakuConfig validConfig() {
+        RocketMqDanmakuConfig cfg = new RocketMqDanmakuConfig();
+        cfg.setTopic("mos-danmaku");
+        cfg.setConsumerGroup("mos-danmaku-consumer");
+        cfg.setSendTimeoutMs(3000L);
+        cfg.setConsumeBatchSize(50);
+        cfg.setConsumeThreads(4);
+        cfg.setPullIntervalMs(200L);
+        return cfg;
     }
 }

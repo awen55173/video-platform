@@ -88,6 +88,9 @@ mos:
       topic: ${MOS_DANMAKU_MQ_TOPIC:mos-danmaku}
       consumer-group: ${MOS_DANMAKU_MQ_CONSUMER_GROUP:mos-danmaku-consumer}
       send-timeout-ms: ${MOS_DANMAKU_MQ_SEND_TIMEOUT_MS:3000}
+      consume-batch-size: ${MOS_DANMAKU_MQ_CONSUME_BATCH_SIZE:50}
+      consume-threads: ${MOS_DANMAKU_MQ_CONSUME_THREADS:4}
+      pull-interval-ms: ${MOS_DANMAKU_MQ_PULL_INTERVAL_MS:200}
     netty:
       enabled: ${MOS_DANMAKU_NETTY_ENABLED:true}
       host: ${MOS_DANMAKU_NETTY_HOST:0.0.0.0}

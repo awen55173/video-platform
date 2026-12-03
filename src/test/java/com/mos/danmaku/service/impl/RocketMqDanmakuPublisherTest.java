@@ -45,7 +45,10 @@ class RocketMqDanmakuPublisherTest {
             .withPropertyValues(
                     "mos.danmaku.mq.topic=mos-danmaku",
                     "mos.danmaku.mq.consumer-group=mos-danmaku-consumer",
-                    "mos.danmaku.mq.send-timeout-ms=3000"
+                    "mos.danmaku.mq.send-timeout-ms=3000",
+                    "mos.danmaku.mq.consume-batch-size=50",
+                    "mos.danmaku.mq.consume-threads=4",
+                    "mos.danmaku.mq.pull-interval-ms=200"
             );
 
     @Test
@@ -137,6 +140,22 @@ class RocketMqDanmakuPublisherTest {
         RocketMqDanmakuConfig badTimeout = validConfig();
         badTimeout.setSendTimeoutMs(50L);
         assertParamsError(badTimeout::validateProperties);
+
+        RocketMqDanmakuConfig badBatchZero = validConfig();
+        badBatchZero.setConsumeBatchSize(0);
+        assertParamsError(badBatchZero::validateProperties);
+
+        RocketMqDanmakuConfig badBatchOver = validConfig();
+        badBatchOver.setConsumeBatchSize(51);
+        assertParamsError(badBatchOver::validateProperties);
+
+        RocketMqDanmakuConfig badThreads = validConfig();
+        badThreads.setConsumeThreads(0);
+        assertParamsError(badThreads::validateProperties);
+
+        RocketMqDanmakuConfig badPullInterval = validConfig();
+        badPullInterval.setPullIntervalMs(-1L);
+        assertParamsError(badPullInterval::validateProperties);
     }
 
     private RocketMqDanmakuConfig validConfig() {
@@ -144,6 +163,9 @@ class RocketMqDanmakuPublisherTest {
         cfg.setTopic("mos-danmaku");
         cfg.setConsumerGroup("mos-danmaku-consumer");
         cfg.setSendTimeoutMs(3000L);
+        cfg.setConsumeBatchSize(50);
+        cfg.setConsumeThreads(4);
+        cfg.setPullIntervalMs(200L);
         return cfg;
     }
 

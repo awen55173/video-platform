@@ -79,6 +79,25 @@ public class DanmakuRoomManager {
     }
 
     /**
+     * 仅向单个新入房连接立即回推当前在线人数快照
+     */
+    public void sendOnlineCount(Channel channel, int count) {
+        if (channel == null || !channel.isActive()) {
+            return;
+        }
+        try {
+            String payload = objectMapper.writeValueAsString(DanmakuServerMessage.onlineCount(count));
+            channel.writeAndFlush(new TextWebSocketFrame(payload)).addListener((ChannelFuture future) -> {
+                if (!future.isSuccess()) {
+                    metrics.recordWriteFailures(1);
+                }
+            });
+        } catch (JsonProcessingException ex) {
+            log.warn("Failed to serialize single online count payload", ex);
+        }
+    }
+
+    /**
      * 向指定房间广播文本帧
      */
     public void broadcastText(long videoId, String payload) {

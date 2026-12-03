@@ -146,7 +146,7 @@ class NettyServerTest {
         assertParamsError(badBatchItems::validateProperties);
 
         NettyDanmakuConfig badBatchBytes = validConfig();
-        badBatchBytes.setBatchMaxBytes(128);
+        badBatchBytes.setBatchMaxBytes(1024);
         assertParamsError(badBatchBytes::validateProperties);
 
         NettyDanmakuConfig badCoalesce = validConfig();
@@ -177,6 +177,7 @@ class NettyServerTest {
     @Test
     void bindsRoomsPushesOnlineCountsIsolatesRoomsAndClosesInvalidPaths() throws Exception {
         NettyDanmakuConfig cfg = validConfig();
+        cfg.setOnlineCountCoalesceMs(0);
         DanmakuMetrics metrics = new DanmakuMetrics();
         DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper, metrics);
         RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics);
@@ -284,6 +285,47 @@ class NettyServerTest {
             assertTrue(snap.lastSampledEpochMillis() > 0);
             assertEquals(1, snap.sampledOnlineConnections());
             assertEquals(1, snap.sampledActiveRooms());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void pushesImmediateOnlineSnapshotToNewJoinerWithinLongCoalesceWindow() throws Exception {
+        NettyDanmakuConfig cfg = validConfig();
+        cfg.setOnlineCountCoalesceMs(60_000);
+
+        DanmakuMetrics metrics = new DanmakuMetrics();
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper, metrics);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC);
+        DanmakuHandler handler = new DanmakuHandler(
+                cfg,
+                roomManager,
+                roomBroadcaster,
+                objectMapper,
+                Mockito.mock(SessionAuthentication.class),
+                Mockito.mock(VideoLookup.class),
+                new IdGenerator(1, 1),
+                Mockito.mock(DanmakuPublisher.class),
+                metrics,
+                fixedClock);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler, metrics, fixedClock);
+
+        server.start();
+        try {
+            assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
+            HttpClient httpClient = HttpClient.newHttpClient();
+            int port = server.getBoundPort();
+
+            TestClient clientA = connect(httpClient, port, "/ws/bulletScreen/200010");
+            assertOnlineCount(clientA.messages.poll(5, TimeUnit.SECONDS), 1);
+
+            // 在 60s 合并窗口内第 2 名观众进房，应立即收到在线人数 2 快照，而非等待 60s
+            TestClient clientB = connect(httpClient, port, "/ws/bulletScreen/200010");
+            assertOnlineCount(clientB.messages.poll(2, TimeUnit.SECONDS), 2);
+            // 房间内老观众 A 在合并窗口期内不会立即收到重复广播
+            assertNull(clientA.messages.poll(150, TimeUnit.MILLISECONDS));
         } finally {
             server.stop();
         }

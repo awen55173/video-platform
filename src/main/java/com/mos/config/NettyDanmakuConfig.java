@@ -99,8 +99,8 @@ public class NettyDanmakuConfig {
                 ErrorCode.PARAMS_ERROR, "弹幕合批时间窗口必须大于等于 1ms");
         ThrowUtils.throwIf(batchMaxItems == null || batchMaxItems < 1,
                 ErrorCode.PARAMS_ERROR, "弹幕单批最大条数必须大于等于 1");
-        ThrowUtils.throwIf(batchMaxBytes == null || batchMaxBytes < 256,
-                ErrorCode.PARAMS_ERROR, "弹幕单批最大字节数不能小于 256");
+        ThrowUtils.throwIf(batchMaxBytes == null || batchMaxBytes < 2048,
+                ErrorCode.PARAMS_ERROR, "弹幕单批最大字节数不能小于 2048");
         ThrowUtils.throwIf(onlineCountCoalesceMs == null || onlineCountCoalesceMs < 0,
                 ErrorCode.PARAMS_ERROR, "在线人数合批间隔不能为负数");
         ThrowUtils.throwIf(readerIdleSeconds == null || readerIdleSeconds < 0,

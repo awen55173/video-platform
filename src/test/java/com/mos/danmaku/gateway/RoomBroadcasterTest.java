@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.config.NettyDanmakuConfig;
 import com.mos.danmaku.model.vo.DanmakuBroadcastItem;
+import io.netty.channel.Channel;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -40,6 +42,7 @@ class RoomBroadcasterTest {
     @Test
     void flushesBatchWhenTimeWindowExpires() throws Exception {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
+        when(roomManager.onlineCount(200001L)).thenReturn(1);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         AtomicLong nowNanos = new AtomicLong(1_000_000_000L);
         NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
@@ -69,6 +72,7 @@ class RoomBroadcasterTest {
     @Test
     void flushesImmediatelyOnMaxItemsAndIgnoresStaleTimerByGeneration() throws Exception {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
+        when(roomManager.onlineCount(200001L)).thenReturn(1);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         NettyDanmakuConfig cfg = config(100, 3, 16384, 1000);
         RoomBroadcaster broadcaster = new RoomBroadcaster(
@@ -105,24 +109,25 @@ class RoomBroadcasterTest {
     @Test
     void splitsBatchBeforeExceedingMaxBytesAndFlushesOversizedItemImmediately() throws Exception {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
+        when(roomManager.onlineCount(300001L)).thenReturn(1);
         DeterministicScheduler scheduler = new DeterministicScheduler();
-        NettyDanmakuConfig cfg = config(100, 50, 300, 1000);
+        NettyDanmakuConfig cfg = config(100, 50, 2048, 1000);
         RoomBroadcaster broadcaster = new RoomBroadcaster(
                 cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, System::nanoTime);
 
-        DanmakuBroadcastItem mediumA = item(10L, "A".repeat(45));
-        DanmakuBroadcastItem mediumB = item(11L, "B".repeat(45));
-        DanmakuBroadcastItem mediumC = item(12L, "C".repeat(45));
+        DanmakuBroadcastItem mediumA = item(10L, "A".repeat(750));
+        DanmakuBroadcastItem mediumB = item(11L, "B".repeat(750));
+        DanmakuBroadcastItem mediumC = item(12L, "C".repeat(750));
         int singleBytes = objectMapper.writeValueAsString(mediumA).getBytes(StandardCharsets.UTF_8).length;
-        // 确保 2 条 <= 300，但 3 条会超过 300
-        assertTrue(21 + singleBytes * 2 + 1 <= 300);
-        assertTrue(21 + singleBytes * 3 + 2 > 300);
+        // 确保 2 条 <= 2048，但 3 条会超过 2048
+        assertTrue(21 + singleBytes * 2 + 1 <= 2048);
+        assertTrue(21 + singleBytes * 3 + 2 > 2048);
 
         broadcaster.enqueue(300001L, mediumA);
         broadcaster.enqueue(300001L, mediumB);
         verify(roomManager, never()).broadcastText(anyLong(), anyString());
 
-        // 加入第 3 条会溢出 260B，先立即刷出前 2 条，第 3 条留在新批次里等待定时器
+        // 加入第 3 条会溢出 2048B，先立即刷出前 2 条，第 3 条留在新批次里等待定时器
         broadcaster.enqueue(300001L, mediumC);
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
         verify(roomManager, times(1)).broadcastText(eq(300001L), captor.capture());
@@ -135,7 +140,7 @@ class RoomBroadcasterTest {
         assertEquals("12", secondFlush.get("data").get(0).get("bulletId").asText());
 
         // 单条本身大于等于 batchMaxBytes 时应立即单独发出
-        DanmakuBroadcastItem oversized = item(13L, "X".repeat(250));
+        DanmakuBroadcastItem oversized = item(13L, "X".repeat(2050));
         broadcaster.enqueue(300001L, oversized);
         verify(roomManager, times(3)).broadcastText(eq(300001L), captor.capture());
         assertEquals("13", objectMapper.readTree(captor.getValue()).get("data").get(0).get("bulletId").asText());
@@ -145,7 +150,7 @@ class RoomBroadcasterTest {
     void isolatesRoomsAndCleansUpStateOnDestroyRoom() throws Exception {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
         when(roomManager.onlineCount(101L)).thenReturn(1);
-        when(roomManager.onlineCount(102L)).thenReturn(0);
+        when(roomManager.onlineCount(102L)).thenReturn(1);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
         RoomBroadcaster broadcaster = new RoomBroadcaster(
@@ -155,7 +160,8 @@ class RoomBroadcasterTest {
         broadcaster.enqueue(102L, item(2L, "r2"));
         assertEquals(2, broadcaster.trackedRoomCount());
 
-        // 房间 101 仍有在线用户时不销毁；房间 102 为空时取消定时器并销毁状态
+        // 房间 101 仍有在线用户时不销毁；房间 102 变为空房后取消定时器并销毁状态
+        when(roomManager.onlineCount(102L)).thenReturn(0);
         broadcaster.destroyRoom(101L);
         broadcaster.destroyRoom(102L);
         assertEquals(1, broadcaster.trackedRoomCount());
@@ -163,6 +169,60 @@ class RoomBroadcasterTest {
         scheduler.runAllPending();
         verify(roomManager, times(1)).broadcastText(eq(101L), anyString());
         verify(roomManager, never()).broadcastText(eq(102L), anyString());
+    }
+
+    @Test
+    void skipsAndCleansUpRoomStateWhenRoomBecomesEmptyDuringEnqueueRace() {
+        DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
+        DeterministicScheduler scheduler = new DeterministicScheduler();
+        NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, System::nanoTime);
+
+        // 场景 A：空房直接 enqueue，不创建 RoomState 也不注册定时器
+        when(roomManager.onlineCount(701L)).thenReturn(0);
+        broadcaster.enqueue(701L, item(1L, "orphan"));
+        assertEquals(0, broadcaster.trackedRoomCount());
+        assertEquals(0, scheduler.tasks.size());
+
+        // 场景 B：入队时尚有 1 人，定时刷批前房间变空 -> 刷批后自动清理空 RoomState
+        when(roomManager.onlineCount(702L)).thenReturn(1);
+        broadcaster.enqueue(702L, item(2L, "last msg"));
+        assertEquals(1, broadcaster.trackedRoomCount());
+
+        when(roomManager.onlineCount(702L)).thenReturn(0);
+        scheduler.runAllPending();
+        assertEquals(0, broadcaster.trackedRoomCount());
+    }
+
+    @Test
+    void sendsImmediateOnlineSnapshotToNewJoinerWithinCoalesceWindow() {
+        DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
+        DeterministicScheduler scheduler = new DeterministicScheduler();
+        AtomicLong nowNanos = new AtomicLong(10_000_000_000L);
+        NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, nowNanos::get);
+
+        Channel ch1 = mock(Channel.class);
+        Channel ch2 = mock(Channel.class);
+
+        when(roomManager.onlineCount(800L)).thenReturn(1);
+        broadcaster.onClientJoined(800L, ch1);
+        verify(roomManager, times(1)).broadcastOnlineCount(800L, 1);
+        verify(roomManager, never()).sendOnlineCount(any(), anyInt());
+
+        // 1 秒合并窗口内第 2 人进房：第 2 人立即收到当前在线人数快照，全房广播仍走尾部合并
+        nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(100));
+        when(roomManager.onlineCount(800L)).thenReturn(2);
+        broadcaster.onClientJoined(800L, ch2);
+        verify(roomManager, times(1)).sendOnlineCount(ch2, 2);
+        verify(roomManager, times(1)).broadcastOnlineCount(anyLong(), anyInt());
+        assertEquals(1, scheduler.tasks.size());
+
+        nowNanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(950));
+        scheduler.runAllPending();
+        verify(roomManager, times(1)).broadcastOnlineCount(800L, 2);
     }
 
     @Test

@@ -134,9 +134,10 @@ public class NettyServer {
         if (ch != null) {
             ch.close().awaitUninterruptibly(config.getShutdownTimeoutSeconds(), TimeUnit.SECONDS);
         }
+        // 先等待在途 publish + enqueue 全部完成，再刷出剩余弹幕并关闭客户端连接
+        danmakuHandler.shutdownBusinessExecutor();
         roomBroadcaster.flushAllAndShutdown();
         roomManager.closeAllRooms();
-        danmakuHandler.shutdownBusinessExecutor();
         int quiet = config.getShutdownQuietPeriodSeconds();
         int timeout = config.getShutdownTimeoutSeconds();
         EventLoopGroup worker = this.workerGroup;

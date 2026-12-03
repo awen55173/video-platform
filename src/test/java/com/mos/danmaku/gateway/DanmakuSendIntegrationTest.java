@@ -88,8 +88,8 @@ class DanmakuSendIntegrationTest {
                     """;
             sender.ws.sendText(payload, true).get(5, TimeUnit.SECONDS);
 
-            String broadcastToSender = sender.messages.poll(5, TimeUnit.SECONDS);
-            String broadcastToGuest = guestWatcher.messages.poll(5, TimeUnit.SECONDS);
+            String broadcastToSender = pollRawOfType(sender, DanmakuProtocol.TYPE_DANMAKU_BATCH);
+            String broadcastToGuest = pollRawOfType(guestWatcher, DanmakuProtocol.TYPE_DANMAKU_BATCH);
             assertNotNull(broadcastToSender);
             assertNotNull(broadcastToGuest);
             assertEquals(broadcastToSender, broadcastToGuest);
@@ -286,10 +286,8 @@ class DanmakuSendIntegrationTest {
             boolean sawBusy = false;
             int batchCount = 0;
             // 第 3 条会立即以 400 返回，等待定时采样捕获排队水位 1 后再释放门栓
-            JsonNode firstResp = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
-            if (firstResp.get("type").asInt() == DanmakuProtocol.TYPE_ERROR) {
-                sawBusy = firstResp.get("data").asText().contains("服务繁忙");
-            }
+            JsonNode firstResp = pollJsonOfType(client, DanmakuProtocol.TYPE_ERROR);
+            sawBusy = firstResp.get("data").asText().contains("服务繁忙");
             assertTrue(sawBusy, "Expected immediate busy rejection 400 before releasing worker");
 
             long sampleDeadline = System.currentTimeMillis() + 2000;
@@ -370,12 +368,121 @@ class DanmakuSendIntegrationTest {
         }
     }
 
+    @Test
+    void returnsErrorAndRecordsAuthDurationWhenAuthServiceThrows() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer redis-down-token")).thenThrow(new RuntimeException("redis timeout"));
+
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 2, 64);
+        try {
+            TestClient client = connect(HttpClient.newHttpClient(), server.getBoundPort(), "/ws/bulletScreen/200001");
+            assertNotNull(pollRawOfType(client, DanmakuProtocol.TYPE_ONLINE_COUNT));
+
+            client.ws.sendText("""
+                    {"authorization":"Bearer redis-down-token","content":"hello","playbackTime":1.0}
+                    """, true).get(5, TimeUnit.SECONDS);
+
+            JsonNode errNode = pollJsonOfType(client, DanmakuProtocol.TYPE_ERROR);
+            assertEquals("弹幕服务暂不可用，请稍后重试", errNode.get("data").asText());
+            assertFalse(client.closeCodeFuture.isDone());
+            verify(publisher, never()).publish(any());
+
+            DanmakuMetrics.MetricsSnapshot snap = currentMetrics.snapshot();
+            assertEquals(1L, snap.authFailures());
+            assertEquals(1L, snap.stageLatencies().get(DanmakuMetrics.Stage.AUTH).count());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    void drainsInFlightPublishAndFlushesBatchBeforeClosingOnStop() throws Exception {
+        SessionAuthentication auth = mock(SessionAuthentication.class);
+        VideoLookup videoLookup = mock(VideoLookup.class);
+        DanmakuPublisher publisher = mock(DanmakuPublisher.class);
+
+        when(auth.authenticate("Bearer valid-token")).thenReturn(Optional.of(1001L));
+        when(videoLookup.requirePublished(200001L)).thenReturn(new Video());
+
+        CountDownLatch inPublishLatch = new CountDownLatch(1);
+        CountDownLatch releasePublishLatch = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            inPublishLatch.countDown();
+            if (!releasePublishLatch.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting to release publish");
+            }
+            return null;
+        }).when(publisher).publish(any());
+
+        // 长合批窗口 5000ms 确保弹幕在停机刷批阶段发出，而非提前时间窗发出
+        NettyServer server = startServer(auth, videoLookup, new IdGenerator(1, 1), publisher, 1, 16, 5000, 50);
+        TestClient watcher = null;
+        Thread stopThread = null;
+        try {
+            HttpClient httpClient = HttpClient.newHttpClient();
+            int port = server.getBoundPort();
+            TestClient sender = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(pollRawOfType(sender, DanmakuProtocol.TYPE_ONLINE_COUNT));
+            watcher = connect(httpClient, port, "/ws/bulletScreen/200001");
+            assertNotNull(pollRawOfType(watcher, DanmakuProtocol.TYPE_ONLINE_COUNT));
+
+            sender.ws.sendText("""
+                    {"authorization":"Bearer valid-token","content":"in-flight before stop","playbackTime":4.5}
+                    """, true).get(5, TimeUnit.SECONDS);
+            assertTrue(inPublishLatch.await(5, TimeUnit.SECONDS));
+
+            // 停机等待在途 publish -> enqueue 完成后再刷批与关闭连接
+            stopThread = new Thread(server::stop, "test-stop-driver");
+            stopThread.start();
+            Thread.sleep(100);
+            assertFalse(watcher.closeCodeFuture.isDone());
+
+            releasePublishLatch.countDown();
+            stopThread.join(5000);
+            assertFalse(stopThread.isAlive());
+
+            JsonNode batchNode = pollJsonOfType(watcher, DanmakuProtocol.TYPE_DANMAKU_BATCH);
+            assertEquals("in-flight before stop", batchNode.get("data").get(0).get("text").asText());
+            assertEquals(1L, currentMetrics.snapshot().publishSuccess());
+            assertEquals(1L, currentMetrics.snapshot().broadcastBatches());
+        } finally {
+            releasePublishLatch.countDown();
+            if (stopThread != null) {
+                stopThread.join(2000);
+            }
+            server.stop();
+        }
+    }
+
     private void assertErrorFrame(TestClient client, String payload) throws Exception {
         client.ws.sendText(payload, true).get(5, TimeUnit.SECONDS);
-        String resp = client.messages.poll(5, TimeUnit.SECONDS);
-        assertNotNull(resp);
-        JsonNode node = objectMapper.readTree(resp);
+        JsonNode node = pollJsonOfType(client, DanmakuProtocol.TYPE_ERROR);
         assertEquals(DanmakuProtocol.TYPE_ERROR, node.get("type").asInt());
+    }
+
+    private JsonNode pollJsonOfType(TestClient client, int expectedType) throws Exception {
+        String raw = pollRawOfType(client, expectedType);
+        assertNotNull(raw, "Timed out waiting for message type " + expectedType);
+        return objectMapper.readTree(raw);
+    }
+
+    private String pollRawOfType(TestClient client, int expectedType) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            long remaining = Math.max(1L, deadline - System.currentTimeMillis());
+            String msg = client.messages.poll(Math.min(remaining, 200L), TimeUnit.MILLISECONDS);
+            if (msg == null) {
+                continue;
+            }
+            JsonNode node = objectMapper.readTree(msg);
+            if (node.has("type") && node.get("type").asInt() == expectedType) {
+                return msg;
+            }
+        }
+        return null;
     }
 
     private NettyServer startServer(

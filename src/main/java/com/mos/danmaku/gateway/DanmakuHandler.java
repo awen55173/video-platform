@@ -155,7 +155,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<WebSocketFrame> 
             ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).set(videoId);
             ctx.channel().attr(DanmakuProtocol.AWAITING_PONG_ATTR).set(Boolean.FALSE);
             int count = roomManager.join(videoId, ctx.channel());
-            roomBroadcaster.onOnlineCountChanged(videoId);
+            roomBroadcaster.onClientJoined(videoId, ctx.channel());
             log.debug("Joined danmaku room: videoId={}, channelId={}, online={}",
                     videoId, ctx.channel().id().asShortText(), count);
         } else if (evt instanceof IdleStateEvent idleEvent && idleEvent.state() == IdleState.READER_IDLE) {
@@ -271,8 +271,18 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<WebSocketFrame> 
         }
 
         long authStartNanos = System.nanoTime();
-        Optional<Long> authUserIdOpt = sessionAuthentication.authenticate(frame.authorization());
-        metrics.recordStageDuration(DanmakuMetrics.Stage.AUTH, System.nanoTime() - authStartNanos);
+        Optional<Long> authUserIdOpt;
+        try {
+            authUserIdOpt = sessionAuthentication.authenticate(frame.authorization());
+        } catch (RuntimeException ex) {
+            metrics.recordAuthFailure();
+            log.error("Failed to authenticate danmaku frame: videoId={}, channelId={}",
+                    roomVideoId, ctx.channel().id().asShortText(), ex);
+            sendProtocolError(ctx, "弹幕服务暂不可用，请稍后重试");
+            return;
+        } finally {
+            metrics.recordStageDuration(DanmakuMetrics.Stage.AUTH, System.nanoTime() - authStartNanos);
+        }
         if (authUserIdOpt.isEmpty()) {
             metrics.recordAuthFailure();
             sendProtocolMessage(ctx, DanmakuServerMessage.authExpired("登录状态已失效，请重新登录"));

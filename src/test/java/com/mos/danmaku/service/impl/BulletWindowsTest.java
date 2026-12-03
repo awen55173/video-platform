@@ -7,16 +7,17 @@ import com.mos.common.RedisConstants;
 import com.mos.danmaku.model.event.DanmakuEvent;
 import com.mos.danmaku.model.vo.BulletItemVO;
 import com.mos.danmaku.model.vo.BulletWindowVO;
+import com.mos.danmaku.repository.BulletMapper;
 import com.mos.danmaku.service.BulletIngestionService;
 import com.mos.danmaku.service.BulletWindows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalAnswers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.sql.Timestamp;
@@ -39,13 +40,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -57,6 +60,9 @@ class BulletWindowsTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private BulletMapper bulletMapper;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -136,7 +142,7 @@ class BulletWindowsTest {
         stringRedisTemplate = mock(StringRedisTemplate.class);
         valueOps = mock(ValueOperations.class);
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOps);
-        bulletWindows = new BulletWindowsImpl(jdbcTemplate, stringRedisTemplate, objectMapper);
+        bulletWindows = new BulletWindowsImpl(bulletMapper, stringRedisTemplate, objectMapper);
     }
 
     @Test
@@ -268,27 +274,26 @@ class BulletWindowsTest {
         verify(valueOps, times(2)).set(eq(cacheKey), anyString(), eq(RedisConstants.BULLET_WINDOW_CACHE_TTL));
     }
 
-    @SuppressWarnings("unchecked")
     @Test
     void shouldSkipStaleCacheWriteWhenRevisionChangesMidQuery() {
         insertBullet(7201L, 200001L, 1001L, "race-bullet", 4.0);
 
-        JdbcTemplate spiedJdbc = spy(jdbcTemplate);
+        BulletMapper wrappedMapper = mock(BulletMapper.class, AdditionalAnswers.delegatesTo(bulletMapper));
         AtomicBoolean bumpedMidQuery = new AtomicBoolean(false);
         doAnswer(invocation -> {
-            Object result = invocation.callRealMethod();
-            String sql = invocation.getArgument(0, String.class);
-            if (sql != null && sql.contains("FROM bullet") && bumpedMidQuery.compareAndSet(false, true)) {
+            Object result = bulletMapper.selectWindowFirstPage(
+                    invocation.getArgument(0),
+                    invocation.getArgument(1),
+                    invocation.getArgument(2),
+                    invocation.getArgument(3)
+            );
+            if (bumpedMidQuery.compareAndSet(false, true)) {
                 jdbcTemplate.update("UPDATE video_stats SET bullet_revision = 99 WHERE video_id = 200001");
             }
             return result;
-        }).when(spiedJdbc).query(
-                anyString(),
-                any(RowMapper.class),
-                any(), any(), any(), any()
-        );
+        }).when(wrappedMapper).selectWindowFirstPage(anyLong(), anyDouble(), anyDouble(), anyInt());
 
-        BulletWindowsImpl racingService = new BulletWindowsImpl(spiedJdbc, stringRedisTemplate, objectMapper);
+        BulletWindowsImpl racingService = new BulletWindowsImpl(wrappedMapper, stringRedisTemplate, objectMapper);
         BulletWindowVO result = racingService.getWindow(200001L, 0, null, null);
 
         assertTrue(bumpedMidQuery.get());

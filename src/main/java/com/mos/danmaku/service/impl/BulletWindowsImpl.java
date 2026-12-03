@@ -6,18 +6,17 @@ import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.RedisConstants;
 import com.mos.common.ThrowUtils;
+import com.mos.danmaku.model.entity.Bullet;
 import com.mos.danmaku.model.vo.BulletItemVO;
 import com.mos.danmaku.model.vo.BulletWindowVO;
+import com.mos.danmaku.repository.BulletMapper;
+import com.mos.danmaku.repository.BulletMapper.VideoRevisionRow;
 import com.mos.danmaku.service.BulletWindows;
 import com.mos.video.model.enums.VideoStatus;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
-import java.sql.Timestamp;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -28,62 +27,16 @@ import java.util.Objects;
 @Service
 public class BulletWindowsImpl implements BulletWindows {
 
-    private static final String SQL_VIDEO_STATUS_AND_REVISION = """
-            SELECT v.status, s.bullet_revision
-            FROM video v
-            INNER JOIN video_stats s ON v.video_id = s.video_id
-            WHERE v.video_id = ? AND v.is_delete = 0 AND s.is_delete = 0
-            """;
-
-    private static final String SQL_VIDEO_REVISION = """
-            SELECT bullet_revision
-            FROM video_stats
-            WHERE video_id = ? AND is_delete = 0
-            """;
-
-    private static final String SQL_FIRST_PAGE = """
-            SELECT bullet_id, user_id, content, color, playback_time, like_count, create_time
-            FROM bullet
-            WHERE video_id = ? AND playback_time >= ? AND playback_time < ?
-            ORDER BY playback_time ASC, bullet_id ASC
-            LIMIT ?
-            """;
-
-    private static final String SQL_CURSOR_PAGE = """
-            SELECT bullet_id, user_id, content, color, playback_time, like_count, create_time
-            FROM bullet
-            WHERE video_id = ?
-              AND playback_time >= ?
-              AND playback_time < ?
-              AND (playback_time > ? OR (playback_time = ? AND bullet_id > ?))
-            ORDER BY playback_time ASC, bullet_id ASC
-            LIMIT ?
-            """;
-
-    private static final RowMapper<BulletItemVO> BULLET_ROW_MAPPER = (rs, rowNum) -> {
-        Timestamp ts = rs.getTimestamp("create_time");
-        LocalDateTime createTime = ts != null ? ts.toLocalDateTime() : null;
-        return new BulletItemVO(
-                rs.getLong("bullet_id"),
-                rs.getLong("user_id"),
-                rs.getString("content"),
-                rs.getString("color"),
-                rs.getDouble("playback_time"),
-                rs.getLong("like_count"),
-                createTime
-        );
-    };
-
-    private final JdbcTemplate jdbcTemplate;
+    private final BulletMapper bulletMapper;
     private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
 
     public BulletWindowsImpl(
-            JdbcTemplate jdbcTemplate,
+            BulletMapper bulletMapper,
             StringRedisTemplate stringRedisTemplate,
             ObjectMapper objectMapper
     ) {
-        this.jdbcTemplate = jdbcTemplate;
+        this.bulletMapper = bulletMapper;
         this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
     }
@@ -161,19 +114,11 @@ public class BulletWindowsImpl implements BulletWindows {
     }
 
     private long requirePublishedVideoRevision(Long videoId) {
-        List<VideoRevisionRow> rows = jdbcTemplate.query(
-                SQL_VIDEO_STATUS_AND_REVISION,
-                (rs, rowNum) -> new VideoRevisionRow(rs.getInt("status"), rs.getLong("bullet_revision")),
-                videoId
-        );
-        if (rows.isEmpty()) {
+        VideoRevisionRow row = bulletMapper.selectVideoStatusAndRevision(videoId);
+        if (row == null || !VideoStatus.isPublished(row.getStatus())) {
             throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在或未发布");
         }
-        VideoRevisionRow row = rows.get(0);
-        if (!VideoStatus.isPublished(row.status())) {
-            throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在或未发布");
-        }
-        return row.bulletRevision();
+        return row.getBulletRevision() != null ? row.getBulletRevision() : 0L;
     }
 
     private BulletWindowVO tryReadCachedWindow(
@@ -212,26 +157,21 @@ public class BulletWindowsImpl implements BulletWindows {
             Long afterId,
             int fetchLimit
     ) {
-        if (afterTime == null) {
-            return jdbcTemplate.query(
-                    SQL_FIRST_PAGE,
-                    BULLET_ROW_MAPPER,
-                    videoId,
-                    startTime,
-                    endTime,
-                    fetchLimit
-            );
-        }
-        return jdbcTemplate.query(
-                SQL_CURSOR_PAGE,
-                BULLET_ROW_MAPPER,
-                videoId,
-                startTime,
-                endTime,
-                afterTime,
-                afterTime,
-                afterId,
-                fetchLimit
+        List<Bullet> bullets = afterTime == null
+                ? bulletMapper.selectWindowFirstPage(videoId, startTime, endTime, fetchLimit)
+                : bulletMapper.selectWindowCursorPage(videoId, startTime, endTime, afterTime, afterId, fetchLimit);
+        return bullets.stream().map(BulletWindowsImpl::toItemVO).toList();
+    }
+
+    private static BulletItemVO toItemVO(Bullet bullet) {
+        return new BulletItemVO(
+                bullet.getBulletId(),
+                bullet.getUserId(),
+                bullet.getContent(),
+                bullet.getColor(),
+                bullet.getPlaybackTime() != null ? bullet.getPlaybackTime() : 0.0,
+                bullet.getLikeCount() != null ? bullet.getLikeCount() : 0L,
+                bullet.getCreateTime()
         );
     }
 
@@ -242,7 +182,7 @@ public class BulletWindowsImpl implements BulletWindows {
             BulletWindowVO result
     ) {
         // 回填前复查版本号，避免查询期间新弹幕入库导致把旧快照写入 Redis
-        Long recheckedRevision = readCurrentRevision(videoId);
+        Long recheckedRevision = bulletMapper.selectBulletRevision(videoId);
         if (recheckedRevision == null || recheckedRevision != expectedRevision) {
             log.debug("Skipped caching stale bullet window key={}, expectedRev={}, actualRev={}",
                     cacheKey, expectedRevision, recheckedRevision);
@@ -254,17 +194,5 @@ public class BulletWindowsImpl implements BulletWindows {
         } catch (RuntimeException | JsonProcessingException ex) {
             log.warn("Failed to write bullet window cache key={}, serving DB result directly", cacheKey, ex);
         }
-    }
-
-    private Long readCurrentRevision(Long videoId) {
-        List<Long> revisions = jdbcTemplate.query(
-                SQL_VIDEO_REVISION,
-                (rs, rowNum) -> rs.getLong("bullet_revision"),
-                videoId
-        );
-        return revisions.isEmpty() ? null : revisions.get(0);
-    }
-
-    private record VideoRevisionRow(int status, long bulletRevision) {
     }
 }

@@ -4,7 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.danmaku.model.vo.DanmakuServerMessage;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.group.ChannelGroup;
+import io.netty.channel.group.ChannelGroupFuture;
 import io.netty.channel.group.DefaultChannelGroup;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.util.concurrent.GlobalEventExecutor;
@@ -22,10 +24,12 @@ import java.util.concurrent.TimeUnit;
 public class DanmakuRoomManager {
 
     private final ObjectMapper objectMapper;
+    private final DanmakuMetrics metrics;
     private final ConcurrentHashMap<Long, ChannelGroup> rooms = new ConcurrentHashMap<>();
 
-    public DanmakuRoomManager(ObjectMapper objectMapper) {
+    public DanmakuRoomManager(ObjectMapper objectMapper, DanmakuMetrics metrics) {
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     /**
@@ -68,7 +72,7 @@ public class DanmakuRoomManager {
         }
         try {
             String payload = objectMapper.writeValueAsString(DanmakuServerMessage.onlineCount(count));
-            group.writeAndFlush(new TextWebSocketFrame(payload));
+            attachWriteFailureListener(group.writeAndFlush(new TextWebSocketFrame(payload)));
         } catch (JsonProcessingException ex) {
             log.warn("Failed to serialize online count payload", ex);
         }
@@ -82,9 +86,19 @@ public class DanmakuRoomManager {
             return;
         }
         ChannelGroup group = rooms.get(videoId);
-        if (group != null && !group.isEmpty()) {
-            group.writeAndFlush(new TextWebSocketFrame(payload));
+        if (group == null || group.isEmpty()) {
+            return;
         }
+        int recipients = group.size();
+        int unwritable = 0;
+        for (Channel channel : group) {
+            if (!channel.isWritable()) {
+                unwritable++;
+            }
+        }
+        metrics.recordBroadcastRecipients(recipients);
+        metrics.recordUnwritableChannels(unwritable);
+        attachWriteFailureListener(group.writeAndFlush(new TextWebSocketFrame(payload)));
     }
 
     public int onlineCount(long videoId) {
@@ -94,6 +108,32 @@ public class DanmakuRoomManager {
 
     public int activeRoomCount() {
         return rooms.size();
+    }
+
+    /**
+     * 统计当前所有房间累计在线连接数
+     */
+    public int totalOnlineConnections() {
+        int total = 0;
+        for (ChannelGroup group : rooms.values()) {
+            total += group.size();
+        }
+        return total;
+    }
+
+    private void attachWriteFailureListener(ChannelGroupFuture groupFuture) {
+        groupFuture.addListener((ChannelGroupFuture future) -> {
+            if (future.isSuccess()) {
+                return;
+            }
+            int failed = 0;
+            for (ChannelFuture channelFuture : future) {
+                if (!channelFuture.isSuccess()) {
+                    failed++;
+                }
+            }
+            metrics.recordWriteFailures(failed);
+        });
     }
 
     /**

@@ -13,6 +13,9 @@ import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolConfig;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
+import io.netty.handler.timeout.IdleStateHandler;
+import io.netty.handler.traffic.ChannelTrafficShapingHandler;
+import io.netty.util.concurrent.ScheduledFuture;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -20,12 +23,13 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.net.InetSocketAddress;
+import java.time.Clock;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Netty 实时弹幕 WebSocket 服务：独立线程异步启动，随 Spring 容器生命周期优雅关闭
+ * Netty 实时弹幕 WebSocket 服务：独立线程异步启动，装配空闲检测、流量整形与指标定时采样
  */
 @Slf4j
 @Component
@@ -36,6 +40,8 @@ public class NettyServer {
     private final DanmakuRoomManager roomManager;
     private final RoomBroadcaster roomBroadcaster;
     private final DanmakuHandler danmakuHandler;
+    private final DanmakuMetrics danmakuMetrics;
+    private final Clock clock;
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
     private final CountDownLatch readyLatch = new CountDownLatch(1);
@@ -43,6 +49,7 @@ public class NettyServer {
     private volatile EventLoopGroup bossGroup;
     private volatile EventLoopGroup workerGroup;
     private volatile Channel serverChannel;
+    private volatile ScheduledFuture<?> metricsSampleFuture;
     private volatile int boundPort = -1;
     private volatile Throwable startupFailure;
 
@@ -50,11 +57,15 @@ public class NettyServer {
             NettyDanmakuConfig config,
             DanmakuRoomManager roomManager,
             RoomBroadcaster roomBroadcaster,
-            DanmakuHandler danmakuHandler) {
+            DanmakuHandler danmakuHandler,
+            DanmakuMetrics danmakuMetrics,
+            Clock clock) {
         this.config = config;
         this.roomManager = roomManager;
         this.roomBroadcaster = roomBroadcaster;
         this.danmakuHandler = danmakuHandler;
+        this.danmakuMetrics = danmakuMetrics;
+        this.clock = clock;
     }
 
     /**
@@ -96,13 +107,28 @@ public class NettyServer {
         return ch != null && ch.isActive() && !stopped.get();
     }
 
+    void sampleMetrics() {
+        danmakuMetrics.sample(
+                danmakuHandler.getBusinessQueueSize(),
+                danmakuHandler.getBusinessActiveCount(),
+                roomManager.activeRoomCount(),
+                roomManager.totalOnlineConnections(),
+                clock.millis()
+        );
+    }
+
     /**
-     * 优雅关闭服务端 Channel 与事件循环线程组
+     * 优雅关闭服务端 Channel、合批广播器、业务线程池与事件循环线程组
      */
     @PreDestroy
     public void stop() {
         if (!stopped.compareAndSet(false, true)) {
             return;
+        }
+        ScheduledFuture<?> sampleFuture = this.metricsSampleFuture;
+        this.metricsSampleFuture = null;
+        if (sampleFuture != null) {
+            sampleFuture.cancel(false);
         }
         Channel ch = this.serverChannel;
         if (ch != null) {
@@ -136,6 +162,8 @@ public class NettyServer {
                     .checkStartsWith(true)
                     .maxFramePayloadLength(config.getMaxFramePayloadLength())
                     .handleCloseFrames(true)
+                    // 保留 Pong 帧交给 DanmakuHandler 重置心跳等待状态并统计指标
+                    .dropPongFrames(false)
                     .build();
 
             ServerBootstrap bootstrap = new ServerBootstrap()
@@ -148,9 +176,14 @@ public class NettyServer {
                         @Override
                         protected void initChannel(SocketChannel ch) {
                             ch.pipeline().addLast(
+                                    new IdleStateHandler(config.getReaderIdleSeconds(), 0, 0, TimeUnit.SECONDS),
                                     new HttpServerCodec(),
                                     new HttpObjectAggregator(config.getMaxHttpContentLength()),
                                     new WebSocketServerProtocolHandler(wsConfig),
+                                    new ChannelTrafficShapingHandler(
+                                            config.getChannelWriteLimitBytesPerSec(),
+                                            config.getChannelReadLimitBytesPerSec(),
+                                            config.getTrafficCheckIntervalMs()),
                                     danmakuHandler
                             );
                         }
@@ -159,6 +192,12 @@ public class NettyServer {
             Channel channel = bootstrap.bind(config.getHost().trim(), config.getPort()).sync().channel();
             this.serverChannel = channel;
             this.boundPort = ((InetSocketAddress) channel.localAddress()).getPort();
+            long sampleIntervalMs = config.getMetricsSampleIntervalMs();
+            this.metricsSampleFuture = worker.scheduleAtFixedRate(
+                    this::sampleMetricsSafe,
+                    sampleIntervalMs,
+                    sampleIntervalMs,
+                    TimeUnit.MILLISECONDS);
             log.info("Netty danmaku WebSocket server started on {}:{}{}",
                     config.getHost().trim(), this.boundPort, config.getWebsocketPath().trim());
             readyLatch.countDown();
@@ -174,6 +213,14 @@ public class NettyServer {
             log.error("Netty danmaku WebSocket server failed", ex);
         } finally {
             stop();
+        }
+    }
+
+    private void sampleMetricsSafe() {
+        try {
+            sampleMetrics();
+        } catch (Throwable ex) {
+            log.warn("Failed to sample danmaku gateway metrics", ex);
         }
     }
 }

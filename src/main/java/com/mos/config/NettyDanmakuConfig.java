@@ -52,6 +52,21 @@ public class NettyDanmakuConfig {
     @Value("${mos.danmaku.netty.online-count-coalesce-ms}")
     private Integer onlineCountCoalesceMs;
 
+    @Value("${mos.danmaku.netty.reader-idle-seconds}")
+    private Integer readerIdleSeconds;
+
+    @Value("${mos.danmaku.netty.channel-write-limit-bytes-per-sec}")
+    private Long channelWriteLimitBytesPerSec;
+
+    @Value("${mos.danmaku.netty.channel-read-limit-bytes-per-sec}")
+    private Long channelReadLimitBytesPerSec;
+
+    @Value("${mos.danmaku.netty.traffic-check-interval-ms}")
+    private Long trafficCheckIntervalMs;
+
+    @Value("${mos.danmaku.netty.metrics-sample-interval-ms}")
+    private Long metricsSampleIntervalMs;
+
     @Value("${mos.danmaku.netty.shutdown-quiet-period-seconds}")
     private Integer shutdownQuietPeriodSeconds;
 
@@ -88,6 +103,16 @@ public class NettyDanmakuConfig {
                 ErrorCode.PARAMS_ERROR, "弹幕单批最大字节数不能小于 256");
         ThrowUtils.throwIf(onlineCountCoalesceMs == null || onlineCountCoalesceMs < 0,
                 ErrorCode.PARAMS_ERROR, "在线人数合批间隔不能为负数");
+        ThrowUtils.throwIf(readerIdleSeconds == null || readerIdleSeconds < 0,
+                ErrorCode.PARAMS_ERROR, "读空闲检测秒数不能为负数");
+        ThrowUtils.throwIf(channelWriteLimitBytesPerSec == null || channelWriteLimitBytesPerSec < 0,
+                ErrorCode.PARAMS_ERROR, "单连接写限速字节数不能为负数");
+        ThrowUtils.throwIf(channelReadLimitBytesPerSec == null || channelReadLimitBytesPerSec < 0,
+                ErrorCode.PARAMS_ERROR, "单连接读限速字节数不能为负数");
+        ThrowUtils.throwIf(trafficCheckIntervalMs == null || trafficCheckIntervalMs < 100,
+                ErrorCode.PARAMS_ERROR, "流量整形检查间隔不能小于 100ms");
+        ThrowUtils.throwIf(metricsSampleIntervalMs == null || metricsSampleIntervalMs < 100,
+                ErrorCode.PARAMS_ERROR, "网关指标采样间隔不能小于 100ms");
         ThrowUtils.throwIf(shutdownQuietPeriodSeconds == null || shutdownQuietPeriodSeconds < 0,
                 ErrorCode.PARAMS_ERROR, "优雅关闭静默期不能为负数");
         ThrowUtils.throwIf(shutdownTimeoutSeconds == null || shutdownTimeoutSeconds < 1,

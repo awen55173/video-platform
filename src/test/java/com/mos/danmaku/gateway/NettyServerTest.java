@@ -48,6 +48,7 @@ class NettyServerTest {
             .withBean(Clock.class, () -> Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC))
             .withUserConfiguration(
                     NettyDanmakuConfig.class,
+                    DanmakuMetrics.class,
                     DanmakuRoomManager.class,
                     RoomBroadcaster.class,
                     DanmakuHandler.class,
@@ -67,6 +68,11 @@ class NettyServerTest {
                     "mos.danmaku.netty.batch-max-items=50",
                     "mos.danmaku.netty.batch-max-bytes=16384",
                     "mos.danmaku.netty.online-count-coalesce-ms=1000",
+                    "mos.danmaku.netty.reader-idle-seconds=60",
+                    "mos.danmaku.netty.channel-write-limit-bytes-per-sec=1048576",
+                    "mos.danmaku.netty.channel-read-limit-bytes-per-sec=1048576",
+                    "mos.danmaku.netty.traffic-check-interval-ms=1000",
+                    "mos.danmaku.netty.metrics-sample-interval-ms=5000",
                     "mos.danmaku.netty.shutdown-quiet-period-seconds=0",
                     "mos.danmaku.netty.shutdown-timeout-seconds=2"
             );
@@ -75,6 +81,7 @@ class NettyServerTest {
     void injectsDynamicPropertiesAndSkipsServerBeanWhenDisabled() {
         contextRunner.run(context -> {
             assertTrue(context.containsBean("nettyDanmakuConfig"));
+            assertTrue(context.containsBean("danmakuMetrics"));
             assertFalse(context.containsBean("nettyServer"));
 
             NettyDanmakuConfig cfg = context.getBean(NettyDanmakuConfig.class);
@@ -91,6 +98,11 @@ class NettyServerTest {
             assertEquals(50, cfg.getBatchMaxItems());
             assertEquals(16384, cfg.getBatchMaxBytes());
             assertEquals(1000, cfg.getOnlineCountCoalesceMs());
+            assertEquals(60, cfg.getReaderIdleSeconds());
+            assertEquals(1048576L, cfg.getChannelWriteLimitBytesPerSec());
+            assertEquals(1048576L, cfg.getChannelReadLimitBytesPerSec());
+            assertEquals(1000L, cfg.getTrafficCheckIntervalMs());
+            assertEquals(5000L, cfg.getMetricsSampleIntervalMs());
             cfg.validateProperties();
         });
     }
@@ -140,13 +152,35 @@ class NettyServerTest {
         NettyDanmakuConfig badCoalesce = validConfig();
         badCoalesce.setOnlineCountCoalesceMs(-1);
         assertParamsError(badCoalesce::validateProperties);
+
+        NettyDanmakuConfig badIdle = validConfig();
+        badIdle.setReaderIdleSeconds(-1);
+        assertParamsError(badIdle::validateProperties);
+
+        NettyDanmakuConfig badWriteLimit = validConfig();
+        badWriteLimit.setChannelWriteLimitBytesPerSec(-1L);
+        assertParamsError(badWriteLimit::validateProperties);
+
+        NettyDanmakuConfig badReadLimit = validConfig();
+        badReadLimit.setChannelReadLimitBytesPerSec(-1L);
+        assertParamsError(badReadLimit::validateProperties);
+
+        NettyDanmakuConfig badTrafficInterval = validConfig();
+        badTrafficInterval.setTrafficCheckIntervalMs(50L);
+        assertParamsError(badTrafficInterval::validateProperties);
+
+        NettyDanmakuConfig badSampleInterval = validConfig();
+        badSampleInterval.setMetricsSampleIntervalMs(50L);
+        assertParamsError(badSampleInterval::validateProperties);
     }
 
     @Test
     void bindsRoomsPushesOnlineCountsIsolatesRoomsAndClosesInvalidPaths() throws Exception {
         NettyDanmakuConfig cfg = validConfig();
-        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
-        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper);
+        DanmakuMetrics metrics = new DanmakuMetrics();
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper, metrics);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC);
         DanmakuHandler handler = new DanmakuHandler(
                 cfg,
                 roomManager,
@@ -156,8 +190,9 @@ class NettyServerTest {
                 Mockito.mock(VideoLookup.class),
                 new IdGenerator(1, 1),
                 Mockito.mock(DanmakuPublisher.class),
-                Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC));
-        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler);
+                metrics,
+                fixedClock);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler, metrics, fixedClock);
 
         server.start();
         try {
@@ -205,6 +240,53 @@ class NettyServerTest {
             server.stop();
         }
         assertFalse(server.isRunning());
+    }
+
+    @Test
+    void keepsConnectionAliveWithIdlePingPongAndTrafficShaping() throws Exception {
+        NettyDanmakuConfig cfg = validConfig();
+        cfg.setReaderIdleSeconds(1);
+        cfg.setTrafficCheckIntervalMs(200L);
+        cfg.setMetricsSampleIntervalMs(100L);
+
+        DanmakuMetrics metrics = new DanmakuMetrics();
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper, metrics);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-02T10:00:00Z"), ZoneOffset.UTC);
+        DanmakuHandler handler = new DanmakuHandler(
+                cfg,
+                roomManager,
+                roomBroadcaster,
+                objectMapper,
+                Mockito.mock(SessionAuthentication.class),
+                Mockito.mock(VideoLookup.class),
+                new IdGenerator(1, 1),
+                Mockito.mock(DanmakuPublisher.class),
+                metrics,
+                fixedClock);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler, metrics, fixedClock);
+
+        server.start();
+        try {
+            assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
+            TestClient client = connect(HttpClient.newHttpClient(), server.getBoundPort(), "/ws/bulletScreen/200009");
+            assertOnlineCount(client.messages.poll(5, TimeUnit.SECONDS), 1);
+
+            long deadline = System.currentTimeMillis() + 4000;
+            while (metrics.snapshot().heartbeatPongReceived() < 1 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50);
+            }
+            DanmakuMetrics.MetricsSnapshot snap = metrics.snapshot();
+            assertTrue(snap.heartbeatPingSent() >= 1);
+            assertTrue(snap.heartbeatPongReceived() >= 1);
+            assertEquals(0L, snap.idleTimeoutClosed());
+            assertFalse(client.closeCodeFuture.isDone());
+            assertTrue(snap.lastSampledEpochMillis() > 0);
+            assertEquals(1, snap.sampledOnlineConnections());
+            assertEquals(1, snap.sampledActiveRooms());
+        } finally {
+            server.stop();
+        }
     }
 
     private TestClient connect(HttpClient client, int port, String path) throws Exception {
@@ -271,6 +353,11 @@ class NettyServerTest {
         cfg.setBatchMaxItems(50);
         cfg.setBatchMaxBytes(16384);
         cfg.setOnlineCountCoalesceMs(30);
+        cfg.setReaderIdleSeconds(60);
+        cfg.setChannelWriteLimitBytesPerSec(1048576L);
+        cfg.setChannelReadLimitBytesPerSec(1048576L);
+        cfg.setTrafficCheckIntervalMs(1000L);
+        cfg.setMetricsSampleIntervalMs(5000L);
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
         return cfg;

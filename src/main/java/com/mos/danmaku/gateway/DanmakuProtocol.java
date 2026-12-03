@@ -20,6 +20,7 @@ public final class DanmakuProtocol {
     public static final String DEFAULT_COLOR = "#FFFFFF";
 
     public static final AttributeKey<Long> VIDEO_ID_ATTR = AttributeKey.valueOf("mos.danmaku.videoId");
+    public static final AttributeKey<Boolean> AWAITING_PONG_ATTR = AttributeKey.valueOf("mos.danmaku.awaitingPong");
 
     private static final Pattern ROOM_ID_PATTERN = Pattern.compile("^[1-9][0-9]{0,18}$");
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");

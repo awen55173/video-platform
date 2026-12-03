@@ -98,5 +98,10 @@ mos:
       batch-max-items: ${MOS_DANMAKU_BATCH_MAX_ITEMS:50}
       batch-max-bytes: ${MOS_DANMAKU_BATCH_MAX_BYTES:16384}
       online-count-coalesce-ms: ${MOS_DANMAKU_ONLINE_COUNT_COALESCE_MS:1000}
+      reader-idle-seconds: ${MOS_DANMAKU_READER_IDLE_SECONDS:60}
+      channel-write-limit-bytes-per-sec: ${MOS_DANMAKU_CHANNEL_WRITE_LIMIT:1048576}
+      channel-read-limit-bytes-per-sec: ${MOS_DANMAKU_CHANNEL_READ_LIMIT:1048576}
+      traffic-check-interval-ms: ${MOS_DANMAKU_TRAFFIC_CHECK_INTERVAL_MS:1000}
+      metrics-sample-interval-ms: ${MOS_DANMAKU_METRICS_SAMPLE_INTERVAL_MS:5000}
       shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
       shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}

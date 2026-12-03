@@ -48,6 +48,7 @@ class DanmakuSendIntegrationTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Instant fixedNow = Instant.parse("2026-12-02T10:15:30Z");
+    private DanmakuMetrics currentMetrics;
 
     @Test
     void publishesBeforeBroadcastsAndStripsAuthorizationAcrossRoom() throws Exception {
@@ -117,6 +118,16 @@ class DanmakuSendIntegrationTest {
             assertEquals("#A1B2C3", published.color());
             assertEquals(12.5, published.playbackTime());
             assertEquals(fixedNow, published.createdAt());
+
+            DanmakuMetrics.MetricsSnapshot snap = currentMetrics.snapshot();
+            assertEquals(1L, snap.framesReceived());
+            assertEquals(1L, snap.publishSuccess());
+            assertEquals(1L, snap.broadcastBatches());
+            assertEquals(1L, snap.broadcastItems());
+            assertEquals(2L, snap.broadcastRecipients());
+            assertEquals(1L, snap.stageLatencies().get(DanmakuMetrics.Stage.AUTH).count());
+            assertEquals(1L, snap.stageLatencies().get(DanmakuMetrics.Stage.VIDEO_CHECK).count());
+            assertEquals(1L, snap.stageLatencies().get(DanmakuMetrics.Stage.PUBLISH).count());
         } finally {
             server.stop();
         }
@@ -226,6 +237,11 @@ class DanmakuSendIntegrationTest {
                     {"authorization":"Bearer valid-token","content":"cannot broadcast","playbackTime":3}
                     """);
             assertNull(watcher.messages.poll(150, TimeUnit.MILLISECONDS));
+
+            DanmakuMetrics.MetricsSnapshot snap = currentMetrics.snapshot();
+            assertEquals(8L, snap.validationErrors());
+            assertEquals(1L, snap.publishFailures());
+            assertEquals(0L, snap.broadcastBatches());
         } finally {
             server.stop();
         }
@@ -269,12 +285,20 @@ class DanmakuSendIntegrationTest {
 
             boolean sawBusy = false;
             int batchCount = 0;
-            // 第 3 条会立即以 400 返回，释放门栓后前两条再广播
+            // 第 3 条会立即以 400 返回，等待定时采样捕获排队水位 1 后再释放门栓
             JsonNode firstResp = objectMapper.readTree(client.messages.poll(5, TimeUnit.SECONDS));
             if (firstResp.get("type").asInt() == DanmakuProtocol.TYPE_ERROR) {
                 sawBusy = firstResp.get("data").asText().contains("服务繁忙");
             }
             assertTrue(sawBusy, "Expected immediate busy rejection 400 before releasing worker");
+
+            long sampleDeadline = System.currentTimeMillis() + 2000;
+            while (currentMetrics.snapshot().maxSampledBusinessQueueSize() < 1
+                    && System.currentTimeMillis() < sampleDeadline) {
+                Thread.sleep(20);
+            }
+            assertTrue(currentMetrics.snapshot().maxSampledBusinessQueueSize() >= 1);
+            assertEquals(1L, currentMetrics.snapshot().rejectedQueueFull());
 
             releaseWorkerLatch.countDown();
             long deadline = System.currentTimeMillis() + 5000;
@@ -289,6 +313,8 @@ class DanmakuSendIntegrationTest {
                 }
             }
             assertEquals(2, batchCount);
+            assertEquals(3L, currentMetrics.snapshot().framesReceived());
+            assertEquals(2L, currentMetrics.snapshot().publishSuccess());
         } finally {
             releaseWorkerLatch.countDown();
             server.stop();
@@ -385,11 +411,19 @@ class DanmakuSendIntegrationTest {
         cfg.setBatchMaxItems(batchMaxItems);
         cfg.setBatchMaxBytes(16384);
         cfg.setOnlineCountCoalesceMs(30);
+        cfg.setReaderIdleSeconds(60);
+        cfg.setChannelWriteLimitBytesPerSec(1048576L);
+        cfg.setChannelReadLimitBytesPerSec(1048576L);
+        cfg.setTrafficCheckIntervalMs(1000L);
+        cfg.setMetricsSampleIntervalMs(100L);
         cfg.setShutdownQuietPeriodSeconds(0);
         cfg.setShutdownTimeoutSeconds(2);
 
-        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper);
-        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper);
+        DanmakuMetrics metrics = new DanmakuMetrics();
+        this.currentMetrics = metrics;
+        Clock fixedClock = Clock.fixed(fixedNow, ZoneOffset.UTC);
+        DanmakuRoomManager roomManager = new DanmakuRoomManager(objectMapper, metrics);
+        RoomBroadcaster roomBroadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics);
         DanmakuHandler handler = new DanmakuHandler(
                 cfg,
                 roomManager,
@@ -399,8 +433,9 @@ class DanmakuSendIntegrationTest {
                 videoLookup,
                 idGenerator,
                 publisher,
-                Clock.fixed(fixedNow, ZoneOffset.UTC));
-        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler);
+                metrics,
+                fixedClock);
+        NettyServer server = new NettyServer(cfg, roomManager, roomBroadcaster, handler, metrics, fixedClock);
         server.start();
         assertTrue(server.awaitStarted(10, TimeUnit.SECONDS));
         return server;

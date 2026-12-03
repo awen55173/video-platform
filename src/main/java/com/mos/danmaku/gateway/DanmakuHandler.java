@@ -19,9 +19,14 @@ import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.PingWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.PongWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketCloseStatus;
+import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
+import io.netty.handler.timeout.IdleState;
+import io.netty.handler.timeout.IdleStateEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -37,12 +42,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * WebSocket 弹幕业务处理器：负责握手房间绑定、有界并发背压、逐帧认证校验与实时广播
+ * WebSocket 弹幕业务处理器：负责握手房间绑定、空闲心跳检测、有界并发背压、逐帧认证校验与指标采集
  */
 @Slf4j
 @Component
 @ChannelHandler.Sharable
-public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
+public class DanmakuHandler extends SimpleChannelInboundHandler<WebSocketFrame> {
 
     private final NettyDanmakuConfig config;
     private final DanmakuRoomManager roomManager;
@@ -53,6 +58,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
     private final VideoLookup videoLookup;
     private final IdGenerator idGenerator;
     private final DanmakuPublisher danmakuPublisher;
+    private final DanmakuMetrics metrics;
     private final Clock clock;
 
     private final Object executorLock = new Object();
@@ -69,6 +75,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
             VideoLookup videoLookup,
             IdGenerator idGenerator,
             DanmakuPublisher danmakuPublisher,
+            DanmakuMetrics metrics,
             Clock clock) {
         this.config = config;
         this.roomManager = roomManager;
@@ -81,6 +88,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
         this.videoLookup = videoLookup;
         this.idGenerator = idGenerator;
         this.danmakuPublisher = danmakuPublisher;
+        this.metrics = metrics;
         this.clock = clock;
     }
 
@@ -121,6 +129,16 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
         }
     }
 
+    public int getBusinessQueueSize() {
+        ThreadPoolExecutor executor = this.businessExecutor;
+        return executor == null ? 0 : executor.getQueue().size();
+    }
+
+    public int getBusinessActiveCount() {
+        ThreadPoolExecutor executor = this.businessExecutor;
+        return executor == null ? 0 : executor.getActiveCount();
+    }
+
     @Override
     public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
         if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete complete) {
@@ -135,29 +153,48 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
             }
             long videoId = videoIdOpt.get();
             ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).set(videoId);
+            ctx.channel().attr(DanmakuProtocol.AWAITING_PONG_ATTR).set(Boolean.FALSE);
             int count = roomManager.join(videoId, ctx.channel());
             roomBroadcaster.onOnlineCountChanged(videoId);
             log.debug("Joined danmaku room: videoId={}, channelId={}, online={}",
                     videoId, ctx.channel().id().asShortText(), count);
+        } else if (evt instanceof IdleStateEvent idleEvent && idleEvent.state() == IdleState.READER_IDLE) {
+            handleReaderIdle(ctx);
+            return;
         }
         super.userEventTriggered(ctx, evt);
     }
 
     @Override
-    protected void channelRead0(ChannelHandlerContext ctx, TextWebSocketFrame msg) {
+    protected void channelRead0(ChannelHandlerContext ctx, WebSocketFrame frame) {
+        ctx.channel().attr(DanmakuProtocol.AWAITING_PONG_ATTR).set(Boolean.FALSE);
+        if (frame instanceof PongWebSocketFrame) {
+            metrics.recordHeartbeatPongReceived();
+            return;
+        }
+        if (!(frame instanceof TextWebSocketFrame textFrame)) {
+            metrics.recordValidationError();
+            sendProtocolError(ctx, "仅支持文本弹幕消息");
+            return;
+        }
+
         Long videoId = ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).get();
         if (videoId == null) {
             ctx.writeAndFlush(new CloseWebSocketFrame(WebSocketCloseStatus.POLICY_VIOLATION, "未绑定视频房间"))
                     .addListener(ChannelFutureListener.CLOSE);
             return;
         }
+
+        metrics.recordFrameReceived();
         // SimpleChannelInboundHandler 会在 channelRead0 返回后释放 ByteBuf，切线程前必须复制为纯字符串
-        String rawJson = msg.text();
+        String rawJson = textFrame.text();
         if (rawJson.getBytes(StandardCharsets.UTF_8).length > config.getMaxFramePayloadLength()) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕消息超出大小限制");
             return;
         }
         if (rawJson.isBlank()) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕消息不能为空");
             return;
         }
@@ -169,6 +206,7 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
             }
             executor.execute(() -> processTextFrame(ctx, videoId, rawJson));
         } catch (RejectedExecutionException ex) {
+            metrics.recordRejectedQueueFull();
             log.warn("Danmaku business queue is full, rejected frame for videoId={}, channelId={}",
                     videoId, ctx.channel().id().asShortText());
             sendProtocolError(ctx, "服务繁忙，请稍后再试");
@@ -194,6 +232,26 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
         ctx.close();
     }
 
+    private void handleReaderIdle(ChannelHandlerContext ctx) {
+        Long videoId = ctx.channel().attr(DanmakuProtocol.VIDEO_ID_ATTR).get();
+        if (videoId == null) {
+            metrics.recordIdleTimeoutClosed();
+            log.debug("Closing unbound idle channel: channelId={}", ctx.channel().id().asShortText());
+            ctx.close();
+            return;
+        }
+        if (Boolean.TRUE.equals(ctx.channel().attr(DanmakuProtocol.AWAITING_PONG_ATTR).get())) {
+            metrics.recordIdleTimeoutClosed();
+            log.debug("Closing channel due to missing Pong after idle Ping: videoId={}, channelId={}",
+                    videoId, ctx.channel().id().asShortText());
+            ctx.close();
+            return;
+        }
+        ctx.channel().attr(DanmakuProtocol.AWAITING_PONG_ATTR).set(Boolean.TRUE);
+        metrics.recordHeartbeatPingSent();
+        ctx.writeAndFlush(new PingWebSocketFrame()).addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
+    }
+
     private void processTextFrame(ChannelHandlerContext ctx, long roomVideoId, String rawJson) {
         if (!ctx.channel().isActive()) {
             return;
@@ -202,42 +260,52 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
         try {
             frame = strictObjectMapper.readValue(rawJson, DanmakuSendFrame.class);
         } catch (JsonProcessingException ex) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕消息格式非法");
             return;
         }
         if (frame == null) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕消息格式非法");
             return;
         }
 
+        long authStartNanos = System.nanoTime();
         Optional<Long> authUserIdOpt = sessionAuthentication.authenticate(frame.authorization());
+        metrics.recordStageDuration(DanmakuMetrics.Stage.AUTH, System.nanoTime() - authStartNanos);
         if (authUserIdOpt.isEmpty()) {
+            metrics.recordAuthFailure();
             sendProtocolMessage(ctx, DanmakuServerMessage.authExpired("登录状态已失效，请重新登录"));
             return;
         }
         long authenticatedUserId = authUserIdOpt.get();
 
         if (!matchesOptionalId(frame.userId(), authenticatedUserId)) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "用户身份与登录态不一致");
             return;
         }
         if (!matchesOptionalId(frame.videoId(), roomVideoId)) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "视频房间与参数不一致");
             return;
         }
 
         String content = frame.content() == null ? "" : frame.content().trim();
         if (content.isEmpty()) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕内容不能为空");
             return;
         }
         if (content.length() > DanmakuProtocol.MAX_CONTENT_LENGTH) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕内容长度不能超过 " + DanmakuProtocol.MAX_CONTENT_LENGTH + " 个字符");
             return;
         }
 
         Double rawPlaybackTime = frame.playbackTime();
         if (rawPlaybackTime == null || !Double.isFinite(rawPlaybackTime) || rawPlaybackTime < 0) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "播放时间点不合法");
             return;
         }
@@ -245,21 +313,27 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
 
         Optional<String> normalizedColorOpt = DanmakuProtocol.normalizeColor(frame.color());
         if (normalizedColorOpt.isEmpty()) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, "弹幕颜色格式必须为 #RRGGBB");
             return;
         }
         String color = normalizedColorOpt.get();
 
+        long videoCheckStartNanos = System.nanoTime();
         try {
             videoLookup.requirePublished(roomVideoId);
         } catch (BusinessException ex) {
+            metrics.recordValidationError();
             sendProtocolError(ctx, ex.getMessage());
             return;
         } catch (RuntimeException ex) {
+            metrics.recordValidationError();
             log.error("Failed to verify video status for danmaku: videoId={}, userId={}",
                     roomVideoId, authenticatedUserId, ex);
             sendProtocolError(ctx, "弹幕校验失败，请稍后重试");
             return;
+        } finally {
+            metrics.recordStageDuration(DanmakuMetrics.Stage.VIDEO_CHECK, System.nanoTime() - videoCheckStartNanos);
         }
 
         long bulletId = idGenerator.nextId();
@@ -273,13 +347,18 @@ public class DanmakuHandler extends SimpleChannelInboundHandler<TextWebSocketFra
                 playbackTime,
                 createdAt
         );
+        long publishStartNanos = System.nanoTime();
         try {
             danmakuPublisher.publish(event);
+            metrics.recordPublishSuccess();
         } catch (RuntimeException ex) {
+            metrics.recordPublishFailure();
             log.error("Failed to publish danmaku event: bulletId={}, videoId={}, userId={}",
                     bulletId, roomVideoId, authenticatedUserId, ex);
             sendProtocolError(ctx, "弹幕投递失败，请稍后重试");
             return;
+        } finally {
+            metrics.recordStageDuration(DanmakuMetrics.Stage.PUBLISH, System.nanoTime() - publishStartNanos);
         }
 
         DanmakuBroadcastItem broadcastItem = new DanmakuBroadcastItem(

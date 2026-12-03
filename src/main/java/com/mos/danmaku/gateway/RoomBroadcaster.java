@@ -34,6 +34,7 @@ public class RoomBroadcaster {
     private final NettyDanmakuConfig config;
     private final DanmakuRoomManager roomManager;
     private final ObjectMapper objectMapper;
+    private final DanmakuMetrics metrics;
     private final ScheduledExecutorService externalScheduler;
     private final LongSupplier nanoTimeSource;
 
@@ -46,19 +47,22 @@ public class RoomBroadcaster {
     public RoomBroadcaster(
             NettyDanmakuConfig config,
             DanmakuRoomManager roomManager,
-            ObjectMapper objectMapper) {
-        this(config, roomManager, objectMapper, null, System::nanoTime);
+            ObjectMapper objectMapper,
+            DanmakuMetrics metrics) {
+        this(config, roomManager, objectMapper, metrics, null, System::nanoTime);
     }
 
     RoomBroadcaster(
             NettyDanmakuConfig config,
             DanmakuRoomManager roomManager,
             ObjectMapper objectMapper,
+            DanmakuMetrics metrics,
             ScheduledExecutorService externalScheduler,
             LongSupplier nanoTimeSource) {
         this.config = config;
         this.roomManager = roomManager;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
         this.externalScheduler = externalScheduler;
         this.nanoTimeSource = nanoTimeSource;
     }
@@ -261,6 +265,7 @@ public class RoomBroadcaster {
         if (state.pendingItemJsons.isEmpty()) {
             return;
         }
+        int batchSize = state.pendingItemJsons.size();
         state.generation++;
         if (state.batchFuture != null) {
             state.batchFuture.cancel(false);
@@ -269,6 +274,7 @@ public class RoomBroadcaster {
         String payload = BATCH_PREFIX + String.join(",", state.pendingItemJsons) + BATCH_SUFFIX;
         state.pendingItemJsons.clear();
         state.pendingBytes = ENVELOPE_OVERHEAD_BYTES;
+        metrics.recordBroadcastBatch(batchSize);
         roomManager.broadcastText(videoId, payload);
     }
 

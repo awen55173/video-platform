@@ -43,7 +43,8 @@ class RoomBroadcasterTest {
         DeterministicScheduler scheduler = new DeterministicScheduler();
         AtomicLong nowNanos = new AtomicLong(1_000_000_000L);
         NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
-        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, scheduler, nowNanos::get);
+        DanmakuMetrics metrics = new DanmakuMetrics();
+        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, metrics, scheduler, nowNanos::get);
 
         broadcaster.enqueue(200001L, item(1L, "first"));
         broadcaster.enqueue(200001L, item(2L, "second"));
@@ -61,6 +62,8 @@ class RoomBroadcasterTest {
         assertEquals(2, root.get("data").size());
         assertEquals("1", root.get("data").get(0).get("bulletId").asText());
         assertEquals("2", root.get("data").get(1).get("bulletId").asText());
+        assertEquals(1L, metrics.snapshot().broadcastBatches());
+        assertEquals(2L, metrics.snapshot().broadcastItems());
     }
 
     @Test
@@ -68,7 +71,8 @@ class RoomBroadcasterTest {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         NettyDanmakuConfig cfg = config(100, 3, 16384, 1000);
-        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, scheduler, System::nanoTime);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, System::nanoTime);
 
         broadcaster.enqueue(200001L, item(1L, "one"));
         broadcaster.enqueue(200001L, item(2L, "two"));
@@ -103,7 +107,8 @@ class RoomBroadcasterTest {
         DanmakuRoomManager roomManager = mock(DanmakuRoomManager.class);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         NettyDanmakuConfig cfg = config(100, 50, 300, 1000);
-        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, scheduler, System::nanoTime);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, System::nanoTime);
 
         DanmakuBroadcastItem mediumA = item(10L, "A".repeat(45));
         DanmakuBroadcastItem mediumB = item(11L, "B".repeat(45));
@@ -143,7 +148,8 @@ class RoomBroadcasterTest {
         when(roomManager.onlineCount(102L)).thenReturn(0);
         DeterministicScheduler scheduler = new DeterministicScheduler();
         NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
-        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, scheduler, System::nanoTime);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, System::nanoTime);
 
         broadcaster.enqueue(101L, item(1L, "r1"));
         broadcaster.enqueue(102L, item(2L, "r2"));
@@ -165,7 +171,8 @@ class RoomBroadcasterTest {
         DeterministicScheduler scheduler = new DeterministicScheduler();
         AtomicLong nowNanos = new AtomicLong(10_000_000_000L);
         NettyDanmakuConfig cfg = config(100, 50, 16384, 1000);
-        RoomBroadcaster broadcaster = new RoomBroadcaster(cfg, roomManager, objectMapper, scheduler, nowNanos::get);
+        RoomBroadcaster broadcaster = new RoomBroadcaster(
+                cfg, roomManager, objectMapper, new DanmakuMetrics(), scheduler, nowNanos::get);
 
         // 首次进入立即推送
         when(roomManager.onlineCount(500L)).thenReturn(1);

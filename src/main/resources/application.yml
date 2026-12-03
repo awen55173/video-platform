@@ -83,6 +83,11 @@ mos:
   upload:
     cleanup-interval-ms: ${MOS_UPLOAD_CLEANUP_INTERVAL_MS:60000}
   danmaku:
+    mq:
+      enabled: ${MOS_DANMAKU_MQ_ENABLED:true}
+      topic: ${MOS_DANMAKU_MQ_TOPIC:mos-danmaku}
+      consumer-group: ${MOS_DANMAKU_MQ_CONSUMER_GROUP:mos-danmaku-consumer}
+      send-timeout-ms: ${MOS_DANMAKU_MQ_SEND_TIMEOUT_MS:3000}
     netty:
       enabled: ${MOS_DANMAKU_NETTY_ENABLED:true}
       host: ${MOS_DANMAKU_NETTY_HOST:0.0.0.0}
@@ -105,3 +110,10 @@ mos:
       metrics-sample-interval-ms: ${MOS_DANMAKU_METRICS_SAMPLE_INTERVAL_MS:5000}
       shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
       shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}
+
+rocketmq:
+  name-server: ${ROCKETMQ_NAME_SERVER:127.0.0.1:${ROCKETMQ_NAMESRV_PORT:9876}}
+  producer:
+    group: ${MOS_ROCKETMQ_PRODUCER_GROUP:mos-danmaku-producer}
+    send-message-timeout: ${MOS_ROCKETMQ_SEND_TIMEOUT_MS:3000}
+    retry-times-when-send-failed: ${MOS_ROCKETMQ_RETRY_TIMES:2}

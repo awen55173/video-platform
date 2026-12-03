@@ -55,13 +55,16 @@ public class BulletWindowsImpl implements BulletWindows {
         ThrowUtils.throwIf(resolvedBucket < 0 || resolvedBucket > MAX_BUCKET,
                 ErrorCode.PARAMS_ERROR, "bucket 非法");
 
+        double startTime = (double) resolvedBucket * WINDOW_SECONDS;
+        double endTime = (double) (resolvedBucket + 1) * WINDOW_SECONDS;
+
         boolean hasCursorTime = afterTime != null;
         boolean hasCursorId = afterId != null;
         ThrowUtils.throwIf(hasCursorTime != hasCursorId,
                 ErrorCode.PARAMS_ERROR, "afterTime 与 afterId 必须成对传入");
         if (hasCursorTime) {
-            ThrowUtils.throwIf(!Double.isFinite(afterTime) || afterTime < 0,
-                    ErrorCode.PARAMS_ERROR, "afterTime 非法");
+            ThrowUtils.throwIf(!Double.isFinite(afterTime) || afterTime < startTime || afterTime >= endTime,
+                    ErrorCode.PARAMS_ERROR, "afterTime 必须落在当前分段 [" + startTime + ", " + endTime + ") 内");
             ThrowUtils.throwIf(afterId <= 0, ErrorCode.PARAMS_ERROR, "afterId 非法");
         }
 
@@ -81,8 +84,6 @@ public class BulletWindowsImpl implements BulletWindows {
             }
         }
 
-        double startTime = (double) resolvedBucket * WINDOW_SECONDS;
-        double endTime = (double) (resolvedBucket + 1) * WINDOW_SECONDS;
         List<BulletItemVO> rows = queryBullets(videoId, startTime, endTime, afterTime, afterId, pageSize + 1);
 
         boolean hasMore = rows.size() > pageSize;
@@ -121,6 +122,9 @@ public class BulletWindowsImpl implements BulletWindows {
         return row.getBulletRevision() != null ? row.getBulletRevision() : 0L;
     }
 
+    /**
+     * 尝试读取首屏缓存，若缓存不存在、版本不匹配或反序列化失败则返回 null
+     */
     private BulletWindowVO tryReadCachedWindow(
             String cacheKey,
             Long videoId,

@@ -263,6 +263,39 @@ class BulletIngestionServiceTest {
         assertVideoStats(200001L, 1L, 1L);
     }
 
+    @Test
+    void skipsExistingAndTombstoneRedeliveryEvenAfterVideoIsOfflineOrDeleted() {
+        Instant now = Instant.parse("2026-12-03T06:36:00Z");
+        DanmakuEvent persisted = new DanmakuEvent(9701L, 200001L, 1001L, "下架前已入库", "#FFFFFF", 5.0, now);
+        assertEquals(new BatchPersistResult(1, 1, 0, 0, 0), bulletIngestionService.persistBatch(List.of(persisted)));
+
+        DanmakuEvent tombstoned = new DanmakuEvent(9702L, 200001L, 1001L, "下架前已删除", "#FF0000", 6.0, now);
+        jdbcTemplate.update(
+                "INSERT INTO deleted_bullet (bullet_id, video_id, user_id, payload_hash) VALUES (?, ?, ?, ?)",
+                9702L, 200001L, 1001L, BulletPayloadHasher.sha256Hex(tombstoned));
+
+        // 创作者下架视频 (status = 0)，随后 MQ 重投旧消息与墓碑消息应幂等跳过而非沦为毒丸
+        jdbcTemplate.update("UPDATE video SET status = 0 WHERE video_id = 200001");
+        assertEquals(new BatchPersistResult(1, 0, 0, 1, 0),
+                bulletIngestionService.persistBatch(List.of(persisted)));
+        assertEquals(new BatchPersistResult(1, 0, 0, 0, 1),
+                bulletIngestionService.persistBatch(List.of(tombstoned)));
+        assertVideoStats(200001L, 1L, 1L);
+
+        // 创作者进一步逻辑删除视频 (is_delete = 1)，重投旧消息与墓碑消息仍应幂等跳过
+        jdbcTemplate.update("UPDATE video SET status = 2, is_delete = 1 WHERE video_id = 200001");
+        assertEquals(new BatchPersistResult(2, 0, 0, 1, 1),
+                bulletIngestionService.persistBatch(List.of(persisted, tombstoned)));
+        assertVideoStats(200001L, 1L, 1L);
+
+        // 但针对已下架/已删除视频的全新弹幕仍必须拒绝并抛出 NOT_FOUND_ERROR
+        DanmakuEvent brandNew = new DanmakuEvent(9703L, 200001L, 1001L, "下架后新弹幕", "#FFFFFF", 7.0, now);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> bulletIngestionService.persistBatch(List.of(persisted, brandNew)));
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(), ex.getCode());
+        assertEquals(1, countBullets());
+    }
+
     private int countBullets() {
         Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bullet", Integer.class);
         return count == null ? 0 : count;

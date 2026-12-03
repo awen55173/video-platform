@@ -69,7 +69,8 @@ public class BulletIngestionServiceImpl implements BulletIngestionService {
         for (NormalizedBullet item : deduped.values()) {
             sortedVideoIds.add(item.videoId());
         }
-        lockAndVerifyPublishedVideos(sortedVideoIds);
+        // 按主键升序逐行加记录锁，避免范围/间隙锁并保留状态供新入库弹幕校验
+        Map<Long, VideoLockRow> lockedVideos = lockVideosAscending(sortedVideoIds);
 
         List<NormalizedBullet> toInsert = new ArrayList<>();
         int[] skipCounts = filterAgainstExistingAndTombstones(deduped, toInsert);
@@ -86,6 +87,8 @@ public class BulletIngestionServiceImpl implements BulletIngestionService {
             );
         }
 
+        // 仅对真正需要新入库的弹幕校验视频处于已发布状态，避免视频下架后旧消息重投被误判为毒丸
+        verifyPublishedVideosForInsert(toInsert, lockedVideos);
         verifyUsersExist(toInsert);
         batchInsertBullets(toInsert);
         incrementVideoBulletStats(toInsert);
@@ -159,27 +162,41 @@ public class BulletIngestionServiceImpl implements BulletIngestionService {
         return skipped;
     }
 
-    private void lockAndVerifyPublishedVideos(Set<Long> sortedVideoIds) {
-        String placeholders = String.join(",", Collections.nCopies(sortedVideoIds.size(), "?"));
-        String sql = "SELECT video_id, status, is_delete FROM video WHERE video_id IN ("
-                + placeholders + ") ORDER BY video_id ASC FOR UPDATE";
-
+    /**
+     * 按主键升序逐行锁定涉及的视频行，使用等值主键锁避免间隙锁及多视频加锁死锁
+     */
+    private Map<Long, VideoLockRow> lockVideosAscending(Set<Long> sortedVideoIds) {
+        String sql = "SELECT status, is_delete FROM video WHERE video_id = ? FOR UPDATE";
         Map<Long, VideoLockRow> lockedRows = new HashMap<>();
-        jdbcTemplate.query(sql, ps -> setLongParams(ps, sortedVideoIds), rs -> {
-            long videoId = rs.getLong("video_id");
-            int status = rs.getInt("status");
-            int isDelete = rs.getInt("is_delete");
-            lockedRows.put(videoId, new VideoLockRow(status, isDelete));
-        });
-
         for (Long videoId : sortedVideoIds) {
-            VideoLockRow row = lockedRows.get(videoId);
+            jdbcTemplate.query(sql, rs -> {
+                lockedRows.put(videoId, new VideoLockRow(rs.getInt("status"), rs.getInt("is_delete")));
+            }, videoId);
+        }
+        return lockedRows;
+    }
+
+    /**
+     * 校验待新入库弹幕所属视频均存在、未删除且处于已发布状态
+     */
+    private void verifyPublishedVideosForInsert(
+            List<NormalizedBullet> toInsert,
+            Map<Long, VideoLockRow> lockedVideos) {
+        Set<Long> checkedVideoIds = new HashSet<>();
+        for (NormalizedBullet item : toInsert) {
+            if (!checkedVideoIds.add(item.videoId())) {
+                continue;
+            }
+            VideoLockRow row = lockedVideos.get(item.videoId());
             if (row == null || row.isDelete() != 0 || !VideoStatus.isPublished(row.status())) {
-                throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在或未发布: videoId=" + videoId);
+                throw new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在或未发布: videoId=" + item.videoId());
             }
         }
     }
 
+    /**
+     * 过滤掉已存在的弹幕与墓碑记录，返回需要插入的弹幕列表，并返回跳过的数量
+     */
     private int[] filterAgainstExistingAndTombstones(
             Map<Long, NormalizedBullet> deduped,
             List<NormalizedBullet> toInsert) {
@@ -293,7 +310,9 @@ public class BulletIngestionServiceImpl implements BulletIngestionService {
             }
         }
     }
-
+    /**
+     * 批量更新视频弹幕统计（bullet_count 与 bullet_revision），确保每个视频只更新一次
+     */
     private void incrementVideoBulletStats(List<NormalizedBullet> inserted) {
         Map<Long, Integer> deltaByVideo = new TreeMap<>();
         for (NormalizedBullet item : inserted) {

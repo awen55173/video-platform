@@ -48,7 +48,6 @@ public class RocketMqDanmakuPublisher implements DanmakuPublisher {
     @Override
     public void publish(DanmakuEvent event) {
         ThrowUtils.throwIf(event == null, ErrorCode.PARAMS_ERROR, "弹幕事件不能为空");
-        config.validateProperties();
 
         final String payload;
         try {

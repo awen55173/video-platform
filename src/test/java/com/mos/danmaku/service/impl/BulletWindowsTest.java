@@ -352,10 +352,20 @@ class BulletWindowsTest {
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, 1.0, null));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, null, 1L));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, -0.1, 1L));
+        assertParamsError(() -> bulletWindows.getWindow(200001L, 0, 60.0, 1L));
+        assertParamsError(() -> bulletWindows.getWindow(200001L, 1, 10.0, 1L));
+        assertParamsError(() -> bulletWindows.getWindow(200001L, 1, 59.999, 1L));
+        assertParamsError(() -> bulletWindows.getWindow(200001L, 1, 120.0, 1L));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, Double.NaN, 1L));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, 1.0, 0L));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, null, null, 0));
         assertParamsError(() -> bulletWindows.getWindow(200001L, 0, null, null, BulletWindows.MAX_PAGE_SIZE + 1));
+
+        // 落在当前分段 [60.0, 120.0) 内的边界游标应允许查询
+        insertBullet(7501L, 200001L, 1001L, "bucket1-start", 60.0);
+        insertBullet(7502L, 200001L, 1001L, "bucket1-next", 70.0);
+        BulletWindowVO inBucketCursor = bulletWindows.getWindow(200001L, 1, 60.0, 7501L, null);
+        assertEquals(List.of(7502L), inBucketCursor.items().stream().map(BulletItemVO::bulletId).toList());
     }
 
     private void stubInMemoryRedis(Map<String, String> cacheStore) {

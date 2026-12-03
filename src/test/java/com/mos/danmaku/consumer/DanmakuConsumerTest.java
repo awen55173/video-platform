@@ -14,6 +14,8 @@ import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyContext;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
 import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.common.message.MessageQueue;
+import org.apache.rocketmq.remoting.exception.RemotingException;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -33,7 +35,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -131,15 +138,84 @@ class DanmakuConsumerTest {
         assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, consumer.consumeBatch(oversized, ctx));
         verify(ingestionService, times(2)).persistBatch(anyList());
 
-        // 非法 JSON 消息体 -> RECONSUME_LATER
+        // 单条非法 JSON 消息体 -> 直接返回 RECONSUME_LATER，不触发逐条 sendMessageBack
         MessageExt badJson = new MessageExt();
+        badJson.setMsgId("msg-bad-1");
         badJson.setBody("{bad json".getBytes(StandardCharsets.UTF_8));
         assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, consumer.consumeBatch(List.of(badJson), ctx));
+        verify(ingestionService, never()).persistSingleInNewTransaction(any());
 
-        // 入库异常 -> RECONSUME_LATER
+        // 单条入库异常 -> 直接返回 RECONSUME_LATER，不重复写库
         when(ingestionService.persistBatch(anyList())).thenThrow(new IllegalStateException("db timeout"));
         MessageExt valid = messageExt(new DanmakuEvent(3001L, 200001L, 101L, "valid", "#FFFFFF", 1.0, now));
         assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER, consumer.consumeBatch(List.of(valid), ctx));
+        verify(ingestionService, never()).persistSingleInNewTransaction(any());
+    }
+
+    @Test
+    void isolatesMalformedAndFailingMessagesViaSingleTxAndSendMessageBack() throws Exception {
+        BulletIngestionService ingestionService = mock(BulletIngestionService.class);
+        DanmakuConsumer consumer = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
+        DefaultMQPushConsumer pushConsumer = mock(DefaultMQPushConsumer.class);
+        consumer.prepareStart(pushConsumer);
+
+        Instant now = Instant.parse("2026-12-03T08:00:00Z");
+        DanmakuEvent okEvent1 = new DanmakuEvent(4001L, 200001L, 1001L, "ok-1", "#FFFFFF", 1.0, now);
+        DanmakuEvent badVideoEvent = new DanmakuEvent(4002L, 999999L, 1001L, "missing-video", "#FFFFFF", 2.0, now);
+        DanmakuEvent okEvent2 = new DanmakuEvent(4003L, 200001L, 1001L, "ok-2", "#FFFFFF", 3.0, now);
+
+        MessageExt msgOk1 = messageExt(okEvent1);
+        msgOk1.setMsgId("m-ok-1");
+        MessageExt msgMalformed = new MessageExt();
+        msgMalformed.setMsgId("m-bad-json");
+        msgMalformed.setBody("not-json".getBytes(StandardCharsets.UTF_8));
+        MessageExt msgBadVideo = messageExt(badVideoEvent);
+        msgBadVideo.setMsgId("m-bad-video");
+        MessageExt msgOk2 = messageExt(okEvent2);
+        msgOk2.setMsgId("m-ok-2");
+
+        when(ingestionService.persistSingleInNewTransaction(okEvent1))
+                .thenReturn(new BatchPersistResult(1, 1, 0, 0, 0));
+        when(ingestionService.persistSingleInNewTransaction(okEvent2))
+                .thenReturn(new BatchPersistResult(1, 1, 0, 0, 0));
+        when(ingestionService.persistSingleInNewTransaction(badVideoEvent))
+                .thenThrow(new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在"));
+
+        // 1) 包含坏 JSON + 坏视频的多条批次：有 brokerName 时调用三参 sendMessageBack
+        ConsumeConcurrentlyContext ctxWithQueue = new ConsumeConcurrentlyContext(
+                new MessageQueue("mos-danmaku", "broker-a", 0));
+        ctxWithQueue.setDelayLevelWhenNextConsume(3);
+
+        ConsumeConcurrentlyStatus status1 = consumer.consumeBatch(
+                List.of(msgOk1, msgMalformed, msgOk2), ctxWithQueue);
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, status1);
+        verify(ingestionService, never()).persistBatch(anyList());
+        verify(ingestionService).persistSingleInNewTransaction(okEvent1);
+        verify(ingestionService).persistSingleInNewTransaction(okEvent2);
+        verify(pushConsumer, times(1)).sendMessageBack(msgMalformed, 3, "broker-a");
+
+        // 2) persistBatch 抛异常且无 MessageQueue 时，调用两参 sendMessageBack
+        when(ingestionService.persistBatch(anyList()))
+                .thenThrow(new BusinessException(ErrorCode.NOT_FOUND_ERROR, "视频不存在"));
+        ConsumeConcurrentlyContext ctxNoQueue = mock(ConsumeConcurrentlyContext.class);
+        when(ctxNoQueue.getDelayLevelWhenNextConsume()).thenReturn(2);
+        when(ctxNoQueue.getMessageQueue()).thenReturn(null);
+
+        ConsumeConcurrentlyStatus status2 = consumer.consumeBatch(
+                List.of(msgOk1, msgBadVideo, msgOk2), ctxNoQueue);
+        assertEquals(ConsumeConcurrentlyStatus.CONSUME_SUCCESS, status2);
+        verify(pushConsumer, times(1)).sendMessageBack(msgBadVideo, 2);
+
+        // 3) sendMessageBack 失败时，必须返回 RECONSUME_LATER 防止丢消息
+        doThrow(new RemotingException("broker down"))
+                .when(pushConsumer).sendMessageBack(any(MessageExt.class), anyInt(), anyString());
+        assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER,
+                consumer.consumeBatch(List.of(msgOk1, msgMalformed), ctxWithQueue));
+
+        // 4) 未调用 prepareStart（pushConsumer 为空）时，安全退化为 RECONSUME_LATER
+        DanmakuConsumer unstarted = new DanmakuConsumer(objectMapper, ingestionService, validConfig());
+        assertEquals(ConsumeConcurrentlyStatus.RECONSUME_LATER,
+                unstarted.consumeBatch(List.of(msgOk1, msgMalformed), ctxWithQueue));
     }
 
     @Test

@@ -26,7 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 弹幕 RocketMQ 并发批量消费者：通过 prepareStart 定制批大小、固定消费线程数与拉取间隔
+ * 弹幕 RocketMQ 并发批量消费者：批量落库失败时逐条独立事务重试，仍失败的毒丸通过 sendMessageBack 延迟重试隔离
  */
 @Slf4j
 @Component
@@ -41,7 +41,6 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
     private final BulletIngestionService bulletIngestionService;
     private final RocketMqDanmakuConfig config;
 
-    @SuppressWarnings("unused")
     private volatile DefaultMQPushConsumer pushConsumer;
 
     public DanmakuConsumer(
@@ -90,6 +89,19 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
             return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
         }
 
+        if (msgs.size() == 1) {
+            MessageExt single = msgs.get(0);
+            try {
+                DanmakuEvent event = decodeMessage(single);
+                bulletIngestionService.persistBatch(List.of(event));
+                return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+            } catch (RuntimeException ex) {
+                log.error("Failed to consume single danmaku message: msgId={}, reconsumeTimes={}",
+                        msgIdOf(single), reconsumeTimesOf(single), ex);
+                return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+            }
+        }
+
         int total = msgs.size();
         for (int start = 0; start < total; start += BulletIngestionService.MAX_BATCH_SIZE) {
             int end = Math.min(start + BulletIngestionService.MAX_BATCH_SIZE, total);
@@ -104,24 +116,86 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
                         result.skippedExistingInDb(),
                         result.skippedTombstone());
             } catch (RuntimeException ex) {
-                log.error("Failed to persist danmaku batch slice (size={}), requesting RECONSUME_LATER",
-                        slice.size(), ex);
-                return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                log.warn("Danmaku batch slice failed (size={}), isolating poison pills: message={}",
+                        slice.size(), ex.getMessage());
+                if (!isolateAndRetrySlice(slice, context)) {
+                    return ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                }
             }
         }
         return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
     }
 
+    private boolean isolateAndRetrySlice(List<MessageExt> slice, ConsumeConcurrentlyContext context) {
+        int succeededCount = 0;
+        List<MessageExt> failedMessages = new ArrayList<>();
+
+        for (MessageExt msg : slice) {
+            try {
+                DanmakuEvent event = decodeMessage(msg);
+                bulletIngestionService.persistSingleInNewTransaction(event);
+                succeededCount++;
+            } catch (RuntimeException ex) {
+                log.error("Isolated poison-pill danmaku message: msgId={}, reconsumeTimes={}, reason={}",
+                        msgIdOf(msg), reconsumeTimesOf(msg), ex.getMessage());
+                failedMessages.add(msg);
+            }
+        }
+
+        if (failedMessages.isEmpty()) {
+            return true;
+        }
+
+        DefaultMQPushConsumer consumer = this.pushConsumer;
+        if (consumer == null) {
+            log.error("PushConsumer is not initialized, cannot sendMessageBack for {} failed messages",
+                    failedMessages.size());
+            return false;
+        }
+
+        int delayLevel = context != null ? context.getDelayLevelWhenNextConsume() : 0;
+        String brokerName = (context != null && context.getMessageQueue() != null)
+                ? context.getMessageQueue().getBrokerName()
+                : null;
+
+        for (MessageExt failedMsg : failedMessages) {
+            try {
+                if (brokerName != null && !brokerName.isBlank()) {
+                    consumer.sendMessageBack(failedMsg, delayLevel, brokerName);
+                } else {
+                    consumer.sendMessageBack(failedMsg, delayLevel);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                log.error("Interrupted while calling sendMessageBack: msgId={}, reconsumeTimes={}, delayLevel={}, brokerName={}",
+                        msgIdOf(failedMsg), reconsumeTimesOf(failedMsg), delayLevel, brokerName, ex);
+                return false;
+            } catch (Exception ex) {
+                log.error("Failed to sendMessageBack poison-pill message: msgId={}, reconsumeTimes={}, delayLevel={}, brokerName={}",
+                        msgIdOf(failedMsg), reconsumeTimesOf(failedMsg), delayLevel, brokerName, ex);
+                return false;
+            }
+        }
+
+        log.warn("Poison-pill isolation complete: sliceSize={}, succeeded={}, sentBack={}, delayLevel={}",
+                slice.size(), succeededCount, failedMessages.size(), delayLevel);
+        return true;
+    }
+
     private List<DanmakuEvent> decodeSlice(List<MessageExt> slice) {
         List<DanmakuEvent> events = new ArrayList<>(slice.size());
         for (MessageExt msg : slice) {
-            if (msg == null || msg.getBody() == null) {
-                throw new BusinessException(ErrorCode.PARAMS_ERROR, "弹幕消息体为空");
-            }
-            String body = new String(msg.getBody(), StandardCharsets.UTF_8);
-            events.add(parseEvent(body));
+            events.add(decodeMessage(msg));
         }
         return events;
+    }
+
+    private DanmakuEvent decodeMessage(MessageExt msg) {
+        if (msg == null || msg.getBody() == null) {
+            throw new BusinessException(ErrorCode.PARAMS_ERROR, "弹幕消息体为空");
+        }
+        String body = new String(msg.getBody(), StandardCharsets.UTF_8);
+        return parseEvent(body);
     }
 
     private DanmakuEvent parseEvent(String message) {
@@ -137,5 +211,13 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
         }
         ThrowUtils.throwIf(event == null, ErrorCode.PARAMS_ERROR, "弹幕事件不能为空");
         return event;
+    }
+
+    private String msgIdOf(MessageExt msg) {
+        return msg == null ? "null" : msg.getMsgId();
+    }
+
+    private int reconsumeTimesOf(MessageExt msg) {
+        return msg == null ? 0 : msg.getReconsumeTimes();
     }
 }

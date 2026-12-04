@@ -1,8 +1,6 @@
 package com.mos.search.sync;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,8 +11,6 @@ import java.util.Map;
  * 默认日志型 Canal 变更处理器（第 09 步第 2 小步验证通道连通与列解析；后续 ES/Redis 同步实现就位后自动退避让位）
  */
 @Slf4j
-@Component
-@ConditionalOnMissingBean(CanalBatchHandler.class)
 public class LoggingCanalBatchHandler implements CanalBatchHandler {
 
     @Override

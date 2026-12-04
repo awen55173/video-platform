@@ -4,8 +4,11 @@ import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.client.CanalConnectors;
 import com.mos.common.ErrorCode;
 import com.mos.common.ThrowUtils;
+import com.mos.search.sync.CanalBatchHandler;
+import com.mos.search.sync.LoggingCanalBatchHandler;
 import lombok.Data;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -94,5 +97,11 @@ public class CanalConfig {
     @ConditionalOnProperty(prefix = "mos.canal", name = "enabled", havingValue = "true", matchIfMissing = true)
     public CanalConnector canalConnector() {
         return buildConnector();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CanalBatchHandler.class)
+    public CanalBatchHandler loggingCanalBatchHandler() {
+        return new LoggingCanalBatchHandler();
     }
 }

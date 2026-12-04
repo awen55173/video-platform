@@ -4,6 +4,9 @@ import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.client.impl.SimpleCanalConnector;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.search.sync.CanalBatchHandler;
+import com.mos.search.sync.CanalSyncRunner;
+import com.mos.search.sync.LoggingCanalBatchHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -13,8 +16,10 @@ import java.net.InetSocketAddress;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 class CanalConfigTest {
 
@@ -122,6 +127,32 @@ class CanalConfigTest {
         invalidMaxBackoff.setInitialBackoffMs(2000L);
         invalidMaxBackoff.setMaxBackoffMs(1000L);
         assertParamsError(invalidMaxBackoff::buildConnector);
+    }
+
+    @Test
+    void wiresDefaultLoggingBatchHandlerAndRespectsCustomHandler() {
+        contextRunner
+                .withAllowBeanDefinitionOverriding(true)
+                .withPropertyValues("mos.canal.enabled=true")
+                .withBean("canalConnector", CanalConnector.class, () -> mock(CanalConnector.class))
+                .withUserConfiguration(CanalSyncRunner.class)
+                .run(context -> {
+                    assertTrue(context.containsBean("canalSyncRunner"));
+                    assertInstanceOf(LoggingCanalBatchHandler.class, context.getBean(CanalBatchHandler.class));
+                });
+
+        CanalBatchHandler customHandler = (batchId, changes) -> {
+        };
+        contextRunner
+                .withAllowBeanDefinitionOverriding(true)
+                .withPropertyValues("mos.canal.enabled=true")
+                .withBean("canalConnector", CanalConnector.class, () -> mock(CanalConnector.class))
+                .withBean("customCanalBatchHandler", CanalBatchHandler.class, () -> customHandler)
+                .withUserConfiguration(CanalSyncRunner.class)
+                .run(context -> {
+                    assertSame(customHandler, context.getBean(CanalBatchHandler.class));
+                    assertFalse(context.containsBean("loggingCanalBatchHandler"));
+                });
     }
 
     private static CanalConfig validBaseConfig() {

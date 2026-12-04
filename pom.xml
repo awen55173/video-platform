@@ -25,6 +25,7 @@
         <redisson.version>3.52.0</redisson.version>
         <minio.version>8.5.17</minio.version>
         <rocketmq-spring.version>2.3.6</rocketmq-spring.version>
+        <canal.version>1.1.7</canal.version>
     </properties>
 
     <dependencies>
@@ -81,6 +82,26 @@
             <groupId>org.apache.rocketmq</groupId>
             <artifactId>rocketmq-spring-boot-starter</artifactId>
             <version>${rocketmq-spring.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.otter</groupId>
+            <artifactId>canal.client</artifactId>
+            <version>${canal.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>jcl-over-slf4j</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>org.springframework</groupId>
+                    <artifactId>spring-orm</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.otter</groupId>
+            <artifactId>canal.protocol</artifactId>
+            <version>${canal.version}</version>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

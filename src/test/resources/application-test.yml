@@ -24,6 +24,8 @@ mos:
       enabled: false
     netty:
       enabled: false
+  canal:
+    enabled: false
   minio:
     enabled: false
     url: http://127.0.0.1:9000

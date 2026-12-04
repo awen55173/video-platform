@@ -113,6 +113,18 @@ mos:
       metrics-sample-interval-ms: ${MOS_DANMAKU_METRICS_SAMPLE_INTERVAL_MS:5000}
       shutdown-quiet-period-seconds: ${MOS_DANMAKU_SHUTDOWN_QUIET_SECONDS:1}
       shutdown-timeout-seconds: ${MOS_DANMAKU_SHUTDOWN_TIMEOUT_SECONDS:5}
+  canal:
+    enabled: ${MOS_CANAL_ENABLED:true}
+    host: ${MOS_CANAL_HOST:127.0.0.1}
+    port: ${CANAL_PORT:11111}
+    destination: ${MOS_CANAL_DESTINATION:example}
+    username: ${MOS_CANAL_USERNAME:}
+    password: ${MOS_CANAL_PASSWORD:}
+    subscribe: ${MOS_CANAL_SUBSCRIBE:mos\..*}
+    batch-size: ${MOS_CANAL_BATCH_SIZE:1000}
+    idle-sleep-ms: ${MOS_CANAL_IDLE_SLEEP_MS:100}
+    initial-backoff-ms: ${MOS_CANAL_INITIAL_BACKOFF_MS:1000}
+    max-backoff-ms: ${MOS_CANAL_MAX_BACKOFF_MS:60000}
 
 rocketmq:
   name-server: ${ROCKETMQ_NAME_SERVER:127.0.0.1:${ROCKETMQ_NAMESRV_PORT:9876}}

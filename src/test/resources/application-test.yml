@@ -3,6 +3,11 @@ spring:
     exclude:
       - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
       - org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchRepositoriesAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ReactiveElasticsearchRepositoriesAutoConfiguration
   flyway:
     enabled: false
   datasource:
@@ -26,6 +31,8 @@ mos:
       enabled: false
   canal:
     enabled: false
+  elasticsearch:
+    init-indices: false
   minio:
     enabled: false
     url: http://127.0.0.1:9000

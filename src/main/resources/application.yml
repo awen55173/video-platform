@@ -29,6 +29,10 @@ spring:
     multipart:
       max-file-size: 2MB
       max-request-size: 5MB
+  elasticsearch:
+    uris: ${MOS_ES_URIS:http://127.0.0.1:${ES_PORT:9200}}
+    connection-timeout: ${MOS_ES_CONNECT_TIMEOUT:3s}
+    socket-timeout: ${MOS_ES_SOCKET_TIMEOUT:10s}
 
 server:
   port: ${SERVER_PORT:8101}
@@ -125,6 +129,8 @@ mos:
     idle-sleep-ms: ${MOS_CANAL_IDLE_SLEEP_MS:100}
     initial-backoff-ms: ${MOS_CANAL_INITIAL_BACKOFF_MS:1000}
     max-backoff-ms: ${MOS_CANAL_MAX_BACKOFF_MS:60000}
+  elasticsearch:
+    init-indices: ${MOS_ES_INIT_INDICES:true}
 
 rocketmq:
   name-server: ${ROCKETMQ_NAME_SERVER:127.0.0.1:${ROCKETMQ_NAMESRV_PORT:9876}}

@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 /**
  * 视频表 Mapper
  */
@@ -35,4 +37,32 @@ public interface VideoMapper extends BaseMapper<Video> {
             FOR UPDATE
             """)
     Video selectByIdAndStatusForUpdate(@Param("videoId") Long videoId, @Param("status") Integer status);
+
+    /**
+     * 校验创作者归属并对未删除视频行加排他锁，需在事务内调用
+     */
+    @Select("""
+            SELECT video_id, user_id, category_id, title, cover_url, file_url, type,
+                   duration, tags, description, status, create_time, update_time, is_delete
+            FROM video
+            WHERE video_id = #{videoId} AND user_id = #{userId} AND is_delete = 0
+            FOR UPDATE
+            """)
+    Video selectOwnedForUpdate(@Param("videoId") Long videoId, @Param("userId") Long userId);
+
+    /**
+     * 分页查询创作者个人未删除稿件（覆盖待审核/已发布/已下架全状态，配合 LIMIT+1 判断 hasMore）
+     */
+    @Select("""
+            SELECT video_id, user_id, category_id, title, cover_url, file_url, type,
+                   duration, tags, description, status, create_time, update_time, is_delete
+            FROM video
+            WHERE user_id = #{userId} AND is_delete = 0
+            ORDER BY create_time DESC, video_id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<Video> selectCreatorVideosPage(
+            @Param("userId") Long userId,
+            @Param("offset") int offset,
+            @Param("limit") int limit);
 }

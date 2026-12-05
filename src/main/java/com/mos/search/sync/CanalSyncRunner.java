@@ -67,6 +67,7 @@ public class CanalSyncRunner implements SmartLifecycle {
         if (!running.compareAndSet(false, true)) {
             return;
         }
+        // 重置指数退避计数器
         currentBackoffMs = config.getInitialBackoffMs();
         Thread thread = new Thread(this::runLoop, WORKER_THREAD_NAME);
         thread.setDaemon(false);

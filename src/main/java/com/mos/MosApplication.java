@@ -10,7 +10,6 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @Slf4j
 @SpringBootApplication
 public class MosApplication {
-
     public static void main(String[] args) {
         SpringApplication.run(MosApplication.class, args);
         log.info("Mos application started successfully");

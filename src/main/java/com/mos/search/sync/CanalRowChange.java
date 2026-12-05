@@ -29,10 +29,16 @@ public record CanalRowChange(
         return eventType == CanalEntry.EventType.DELETE ? beforeColumns : afterColumns;
     }
 
+    /**
+     * 获取当前事件生效的列值
+     */
     public String getString(String column) {
         return activeColumns().get(column);
     }
 
+    /**
+     * 获取当前事件生效的列值（Long 类型，允许 null）
+     */
     public Long getLong(String column) {
         String raw = activeColumns().get(column);
         if (raw == null || raw.isBlank()) {
@@ -41,6 +47,9 @@ public record CanalRowChange(
         return Long.valueOf(raw.trim());
     }
 
+    /**
+     * 获取当前事件生效的列值（Integer 类型，允许 null）
+     */
     public Integer getInt(String column) {
         String raw = activeColumns().get(column);
         if (raw == null || raw.isBlank()) {

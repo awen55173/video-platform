@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 用户关注与粉丝关系控制器
+ * 用户关注与粉丝关系接口
  */
 @RestController
 public class FollowController {

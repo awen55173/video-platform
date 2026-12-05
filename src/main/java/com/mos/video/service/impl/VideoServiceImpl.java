@@ -152,6 +152,9 @@ public class VideoServiceImpl implements VideoService {
         return queryPublishedPage(current, pageSize, userId, null);
     }
 
+    /**
+     * 根据当前登录用户，查询视频的点赞、投币、收藏状态，并设置到 VideoDetailVO 中
+     */
     private void applyViewerInteractions(Long videoId, VideoDetailVO detail) {
         Optional<Long> viewerId = CurrentUser.getUserId();
         if (viewerId.isEmpty()) {

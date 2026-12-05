@@ -46,3 +46,10 @@ mos:
   jwt:
     secret-base64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
     ttl-seconds: 3600
+
+management:
+  health:
+    redis:
+      enabled: false
+    elasticsearch:
+      enabled: false

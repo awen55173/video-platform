@@ -8,6 +8,7 @@ import com.mos.danmaku.service.DanmakuPublisher;
 import com.mos.infra.IdGenerator;
 import com.mos.security.SessionAuthentication;
 import com.mos.video.service.VideoLookup;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
@@ -172,5 +173,24 @@ class DanmakuMetricsTest {
         bound.pipeline().fireUserEventTriggered(IdleStateEvent.READER_IDLE_STATE_EVENT);
         assertFalse(bound.isOpen());
         assertEquals(2L, metrics.snapshot().idleTimeoutClosed());
+    }
+
+    @Test
+    void exportsStageTimersCountersAndGaugesToMicrometerRegistry() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        DanmakuMetrics metrics = new DanmakuMetrics(registry);
+
+        metrics.recordFrameReceived();
+        metrics.recordRejectedQueueFull();
+        metrics.recordStageDuration(DanmakuMetrics.Stage.AUTH, 3_000_000L);
+        metrics.recordStageDuration(DanmakuMetrics.Stage.PUBLISH, 7_000_000L);
+        metrics.sample(8, 3, 2, 25, 1_700_000_010_000L);
+
+        assertEquals(1.0, registry.get("mos.danmaku.gateway.frames.received").functionCounter().count(), 0.001);
+        assertEquals(1.0, registry.get("mos.danmaku.gateway.rejected.queue_full").functionCounter().count(), 0.001);
+        assertEquals(1L, registry.get("mos.danmaku.gateway.stage.duration").tag("stage", "auth").timer().count());
+        assertEquals(1L, registry.get("mos.danmaku.gateway.stage.duration").tag("stage", "publish").timer().count());
+        assertEquals(8.0, registry.get("mos.danmaku.gateway.business.queue.size").gauge().value(), 0.001);
+        assertEquals(25.0, registry.get("mos.danmaku.gateway.connections.online").gauge().value(), 0.001);
     }
 }

@@ -133,6 +133,25 @@ mos:
     enabled: ${MOS_ES_ENABLED:true}
     init-indices: ${MOS_ES_INIT_INDICES:true}
     rebuild-on-startup: ${MOS_ES_REBUILD_ON_STARTUP:false}
+  observability:
+    slow-request-threshold-ms: ${MOS_SLOW_REQUEST_THRESHOLD_MS:500}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: ${MOS_ACTUATOR_HEALTH_DETAILS:when_authorized}
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
 
 rocketmq:
   name-server: ${ROCKETMQ_NAME_SERVER:127.0.0.1:${ROCKETMQ_NAMESRV_PORT:9876}}

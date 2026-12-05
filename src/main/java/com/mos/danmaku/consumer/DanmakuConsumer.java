@@ -18,6 +18,8 @@ import org.apache.rocketmq.common.message.MessageExt;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
 import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.apache.rocketmq.spring.core.RocketMQPushConsumerLifecycleListener;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -40,6 +42,7 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
     private final ObjectMapper objectMapper;
     private final BulletIngestionService bulletIngestionService;
     private final RocketMqDanmakuConfig config;
+    private final DanmakuConsumerMetrics metrics;
 
     private volatile DefaultMQPushConsumer pushConsumer;
 
@@ -47,9 +50,34 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
             ObjectMapper objectMapper,
             BulletIngestionService bulletIngestionService,
             RocketMqDanmakuConfig config) {
+        this(objectMapper, bulletIngestionService, config, new DanmakuConsumerMetrics());
+    }
+
+    @Autowired
+    public DanmakuConsumer(
+            ObjectMapper objectMapper,
+            BulletIngestionService bulletIngestionService,
+            RocketMqDanmakuConfig config,
+            ObjectProvider<DanmakuConsumerMetrics> metricsProvider) {
+        this(
+                objectMapper,
+                bulletIngestionService,
+                config,
+                metricsProvider != null
+                        ? metricsProvider.getIfAvailable(DanmakuConsumerMetrics::new)
+                        : new DanmakuConsumerMetrics()
+        );
+    }
+
+    public DanmakuConsumer(
+            ObjectMapper objectMapper,
+            BulletIngestionService bulletIngestionService,
+            RocketMqDanmakuConfig config,
+            DanmakuConsumerMetrics metrics) {
         this.objectMapper = objectMapper;
         this.bulletIngestionService = bulletIngestionService;
         this.config = config;
+        this.metrics = metrics == null ? new DanmakuConsumerMetrics() : metrics;
     }
 
     @Override
@@ -91,11 +119,14 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
 
         if (msgs.size() == 1) {
             MessageExt single = msgs.get(0);
+            long startNanos = System.nanoTime();
             try {
                 DanmakuEvent event = decodeMessage(single);
-                bulletIngestionService.persistBatch(List.of(event));
+                BatchPersistResult result = bulletIngestionService.persistBatch(List.of(event));
+                metrics.recordBatchSuccess(System.nanoTime() - startNanos, result);
                 return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
             } catch (RuntimeException ex) {
+                metrics.recordBatchFailure(System.nanoTime() - startNanos);
                 log.error("Failed to consume single danmaku message: msgId={}, reconsumeTimes={}",
                         msgIdOf(single), reconsumeTimesOf(single), ex);
                 return ConsumeConcurrentlyStatus.RECONSUME_LATER;
@@ -106,9 +137,11 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
         for (int start = 0; start < total; start += BulletIngestionService.MAX_BATCH_SIZE) {
             int end = Math.min(start + BulletIngestionService.MAX_BATCH_SIZE, total);
             List<MessageExt> slice = msgs.subList(start, end);
+            long startNanos = System.nanoTime();
             try {
                 List<DanmakuEvent> events = decodeSlice(slice);
                 BatchPersistResult result = bulletIngestionService.persistBatch(events);
+                metrics.recordBatchSuccess(System.nanoTime() - startNanos, result);
                 log.debug("Consumed danmaku batch: size={}, inserted={}, dupInBatch={}, existing={}, tombstone={}",
                         slice.size(),
                         result.insertedCount(),
@@ -116,6 +149,7 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
                         result.skippedExistingInDb(),
                         result.skippedTombstone());
             } catch (RuntimeException ex) {
+                metrics.recordBatchFailure(System.nanoTime() - startNanos);
                 log.warn("Danmaku batch slice failed (size={}), isolating poison pills: message={}",
                         slice.size(), ex.getMessage());
                 if (!isolateAndRetrySlice(slice, context)) {
@@ -136,6 +170,7 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
                 bulletIngestionService.persistSingleInNewTransaction(event);
                 succeededCount++;
             } catch (RuntimeException ex) {
+                metrics.recordPoisonPillIsolated();
                 log.error("Isolated poison-pill danmaku message: msgId={}, reconsumeTimes={}, reason={}",
                         msgIdOf(msg), reconsumeTimesOf(msg), ex.getMessage());
                 failedMessages.add(msg);
@@ -165,6 +200,7 @@ public class DanmakuConsumer implements RocketMQListener<String>, RocketMQPushCo
                 } else {
                     consumer.sendMessageBack(failedMsg, delayLevel);
                 }
+                metrics.recordMessageRedelivered();
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 log.error("Interrupted while calling sendMessageBack: msgId={}, reconsumeTimes={}, delayLevel={}, brokerName={}",

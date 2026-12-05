@@ -1,11 +1,19 @@
 package com.mos.danmaku.gateway;
 
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
@@ -39,6 +47,7 @@ public class DanmakuMetrics {
     private final LongAdder idleTimeoutClosed = new LongAdder();
 
     private final Map<Stage, StageAccumulator> stageAccumulators;
+    private final Map<Stage, Timer> stageTimers;
 
     private final AtomicInteger sampledBusinessQueueSize = new AtomicInteger(0);
     private final AtomicInteger maxSampledBusinessQueueSize = new AtomicInteger(0);
@@ -48,11 +57,71 @@ public class DanmakuMetrics {
     private final AtomicLong lastSampledEpochMillis = new AtomicLong(0);
 
     public DanmakuMetrics() {
+        this((MeterRegistry) null);
+    }
+
+    @Autowired
+    public DanmakuMetrics(ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this(meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null);
+    }
+
+    public DanmakuMetrics(MeterRegistry meterRegistry) {
         EnumMap<Stage, StageAccumulator> map = new EnumMap<>(Stage.class);
+        EnumMap<Stage, Timer> timers = new EnumMap<>(Stage.class);
         for (Stage stage : Stage.values()) {
             map.put(stage, new StageAccumulator());
+            if (meterRegistry != null) {
+                timers.put(stage, Timer.builder("mos.danmaku.gateway.stage.duration")
+                        .description("Danmaku gateway processing stage duration")
+                        .tag("stage", stage.name().toLowerCase(Locale.ROOT))
+                        .publishPercentileHistogram()
+                        .register(meterRegistry));
+            }
         }
         this.stageAccumulators = Collections.unmodifiableMap(map);
+        this.stageTimers = Collections.unmodifiableMap(timers);
+        if (meterRegistry != null) {
+            registerMeters(meterRegistry);
+        }
+    }
+
+    private void registerMeters(MeterRegistry registry) {
+        registerAdderCounter(registry, "mos.danmaku.gateway.frames.received", "Total WebSocket danmaku frames received", framesReceived);
+        registerAdderCounter(registry, "mos.danmaku.gateway.rejected.queue_full", "Total frames rejected due to full business queue", rejectedQueueFull);
+        registerAdderCounter(registry, "mos.danmaku.gateway.auth.failures", "Total danmaku auth failures", authFailures);
+        registerAdderCounter(registry, "mos.danmaku.gateway.validation.errors", "Total danmaku frame validation errors", validationErrors);
+        registerAdderCounter(registry, "mos.danmaku.gateway.publish.success", "Total danmaku events published to MQ", publishSuccess);
+        registerAdderCounter(registry, "mos.danmaku.gateway.publish.failures", "Total danmaku MQ publish failures", publishFailures);
+        registerAdderCounter(registry, "mos.danmaku.gateway.broadcast.batches", "Total danmaku broadcast batches flushed", broadcastBatches);
+        registerAdderCounter(registry, "mos.danmaku.gateway.broadcast.items", "Total danmaku items broadcast", broadcastItems);
+        registerAdderCounter(registry, "mos.danmaku.gateway.broadcast.recipients", "Total danmaku broadcast recipients reached", broadcastRecipients);
+        registerAdderCounter(registry, "mos.danmaku.gateway.write.failures", "Total WebSocket channel write failures", writeFailures);
+        registerAdderCounter(registry, "mos.danmaku.gateway.unwritable.channels", "Total unwritable WebSocket channels encountered", unwritableChannels);
+        registerAdderCounter(registry, "mos.danmaku.gateway.heartbeat.ping", "Total WebSocket heartbeat pings sent", heartbeatPingSent);
+        registerAdderCounter(registry, "mos.danmaku.gateway.heartbeat.pong", "Total WebSocket heartbeat pongs received", heartbeatPongReceived);
+        registerAdderCounter(registry, "mos.danmaku.gateway.idle.closed", "Total WebSocket connections closed due to idle timeout", idleTimeoutClosed);
+
+        Gauge.builder("mos.danmaku.gateway.business.queue.size", sampledBusinessQueueSize, AtomicInteger::get)
+                .description("Sampled danmaku business executor queue depth")
+                .register(registry);
+        Gauge.builder("mos.danmaku.gateway.business.queue.max", maxSampledBusinessQueueSize, AtomicInteger::get)
+                .description("Peak sampled danmaku business executor queue depth")
+                .register(registry);
+        Gauge.builder("mos.danmaku.gateway.business.threads.active", sampledActiveBusinessThreads, AtomicInteger::get)
+                .description("Sampled active danmaku business threads")
+                .register(registry);
+        Gauge.builder("mos.danmaku.gateway.rooms.active", sampledActiveRooms, AtomicInteger::get)
+                .description("Sampled active danmaku video rooms")
+                .register(registry);
+        Gauge.builder("mos.danmaku.gateway.connections.online", sampledOnlineConnections, AtomicInteger::get)
+                .description("Sampled online danmaku WebSocket connections")
+                .register(registry);
+    }
+
+    private static void registerAdderCounter(MeterRegistry registry, String name, String description, LongAdder adder) {
+        FunctionCounter.builder(name, adder, LongAdder::sum)
+                .description(description)
+                .register(registry);
     }
 
     public void recordFrameReceived() {
@@ -120,9 +189,14 @@ public class DanmakuMetrics {
         if (stage == null) {
             return;
         }
+        long clampedNanos = Math.max(0L, durationNanos);
         StageAccumulator accumulator = stageAccumulators.get(stage);
         if (accumulator != null) {
-            accumulator.record(Math.max(0L, durationNanos));
+            accumulator.record(clampedNanos);
+        }
+        Timer timer = stageTimers.get(stage);
+        if (timer != null) {
+            timer.record(clampedNanos, TimeUnit.NANOSECONDS);
         }
     }
 

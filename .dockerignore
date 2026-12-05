@@ -1,0 +1,12 @@
+.git
+.gitignore
+.idea
+.vscode
+*.iml
+target
+deploy/.env
+deploy/.env.*
+*.log
+mos-plan
+docs
+README.md

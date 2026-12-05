@@ -198,6 +198,78 @@ services:
     networks:
       - mos-net
 
+  mos-app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: mos-app:latest
+    container_name: mos-app
+    restart: unless-stopped
+    mem_limit: 1g
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8101"
+      - "9101"
+    environment:
+      TZ: UTC
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SERVER_PORT: 8101
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-mos}
+      MOS_DB_USER: ${MOS_DB_USER:-mos}
+      MOS_DB_PASSWORD: ${MOS_DB_PASSWORD:?MOS_DB_PASSWORD is required}
+      MOS_REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      MOS_MINIO_URL: http://minio:9000
+      MOS_MINIO_UPLOAD_URL: ${MOS_MINIO_UPLOAD_URL:-http://127.0.0.1:${MINIO_API_PORT:-9000}}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-mosadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-mos-upload}
+      MOS_ES_URIS: http://elasticsearch:9200
+      MOS_CANAL_HOST: canal
+      CANAL_PORT: 11111
+      MOS_CANAL_SUBSCRIBE: '${MYSQL_DATABASE:-mos}\..*'
+      ROCKETMQ_NAME_SERVER: rmqnamesrv:9876
+      JWT_SECRET_BASE64: ${JWT_SECRET_BASE64:?JWT_SECRET_BASE64 is required}
+      MOS_CORS_ALLOWED_ORIGIN_PATTERNS: ${MOS_CORS_ALLOWED_ORIGIN_PATTERNS:-http://localhost:*,http://127.0.0.1:*}
+      JAVA_OPTS: ${MOS_JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8101/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks:
+      - mos-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: mos-nginx
+    restart: unless-stopped
+    mem_limit: 128m
+    depends_on:
+      mos-app:
+        condition: service_healthy
+    ports:
+      - "${NGINX_HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - mos-net
+
 networks:
   mos-net:
     name: mos-net

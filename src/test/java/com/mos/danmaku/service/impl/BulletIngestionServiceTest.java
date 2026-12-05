@@ -1,5 +1,6 @@
 package com.mos.danmaku.service.impl;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.danmaku.model.event.DanmakuEvent;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class BulletIngestionServiceTest {
 
     @Autowired

@@ -1,5 +1,6 @@
 package com.mos.user.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 @ActiveProfiles("test")
 @TestPropertySource(properties = "mos.rate-limit.follow-per-minute=1000")
+@IntegrationTest
 class FollowConcurrencyIntegrationTest {
 
     private static final int CONCURRENT_THREADS = 50;

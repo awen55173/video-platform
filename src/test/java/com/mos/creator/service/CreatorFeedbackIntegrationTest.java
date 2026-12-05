@@ -1,5 +1,6 @@
 package com.mos.creator.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.creator.model.vo.CreatorFeedbackItemVO;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class CreatorFeedbackIntegrationTest {
 
     @Autowired

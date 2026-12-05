@@ -1,5 +1,6 @@
 package com.mos.creator.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
@@ -34,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class CreatorWorkspaceControllerTest {
 
     @Mock

@@ -1,5 +1,6 @@
 package com.mos.danmaku.gateway;
 
+import com.mos.testsupport.LoadTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.config.NettyDanmakuConfig;
@@ -54,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 第 07 步第 10 小节自动化压测：500 并发连接同房 @ 100 条/秒，校验合批效率、在线人数合并、延迟与资源水位
  */
+@LoadTest
 class DanmakuGatewayLoadTest {
 
     private static final int MAX_HISTOGRAM_MS = 5000;

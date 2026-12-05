@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.RedisConstants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@UnitTest
 class SessionAuthenticationTest {
 
     private static final String TEST_SECRET = Base64.getEncoder()

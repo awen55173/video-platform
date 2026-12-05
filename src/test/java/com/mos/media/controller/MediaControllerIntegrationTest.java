@@ -1,5 +1,6 @@
 package com.mos.media.controller;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.config.TestUploadObjectsConfig.InMemoryUploadObjects;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@IntegrationTest
 class MediaControllerIntegrationTest {
 
     @Autowired

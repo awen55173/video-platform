@@ -1,5 +1,6 @@
 package com.mos.video.service;
 
+import com.mos.testsupport.UnitTest;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@UnitTest
 class VideoLookupTest {
 
     @Mock

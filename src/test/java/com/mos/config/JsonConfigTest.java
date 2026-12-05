@@ -1,5 +1,6 @@
 package com.mos.config;
 
+import com.mos.testsupport.IntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BaseResponse;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class JsonConfigTest {
 
     @Autowired

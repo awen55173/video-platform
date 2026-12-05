@@ -1,5 +1,6 @@
 package com.mos.danmaku.consumer;
 
+import com.mos.testsupport.SliceTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.mos.common.BusinessException;
@@ -47,6 +48,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@SliceTest
 class DanmakuConsumerTest {
 
     private final ObjectMapper objectMapper = new Jackson2ObjectMapperBuilder()

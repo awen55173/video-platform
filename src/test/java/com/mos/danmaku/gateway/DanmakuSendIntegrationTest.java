@@ -1,5 +1,6 @@
 package com.mos.danmaku.gateway;
 
+import com.mos.testsupport.IntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
@@ -44,6 +45,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@IntegrationTest
 class DanmakuSendIntegrationTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();

@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.UnitTest;
 import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.alibaba.otter.canal.protocol.Message;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class CanalSyncRunnerTest {
 
     @Test

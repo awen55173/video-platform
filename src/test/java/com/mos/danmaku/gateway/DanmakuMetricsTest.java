@@ -1,5 +1,6 @@
 package com.mos.danmaku.gateway;
 
+import com.mos.testsupport.UnitTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.config.NettyDanmakuConfig;
@@ -26,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class DanmakuMetricsTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();

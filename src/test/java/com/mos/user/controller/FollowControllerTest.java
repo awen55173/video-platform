@@ -1,5 +1,6 @@
 package com.mos.user.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.common.PageResult;
@@ -26,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class FollowControllerTest {
 
     @Mock

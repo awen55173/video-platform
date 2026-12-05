@@ -1,5 +1,6 @@
 package com.mos.video.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.security.CurrentUser;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class WatchHistoryIntegrationTest {
 
     @Autowired

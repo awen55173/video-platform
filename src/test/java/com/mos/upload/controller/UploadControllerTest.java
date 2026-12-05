@@ -1,5 +1,6 @@
 package com.mos.upload.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.upload.model.dto.StartUploadRequest;
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class UploadControllerTest {
 
     private static final String UPLOAD_ID = "550e8400-e29b-41d4-a716-446655440000";

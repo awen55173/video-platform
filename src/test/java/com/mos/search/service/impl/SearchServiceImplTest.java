@@ -1,5 +1,6 @@
 package com.mos.search.service.impl;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class SearchServiceImplTest {
 
     @Test

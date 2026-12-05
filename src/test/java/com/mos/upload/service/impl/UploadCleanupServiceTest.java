@@ -1,5 +1,6 @@
 package com.mos.upload.service.impl;
 
+import com.mos.testsupport.UnitTest;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.mos.common.BusinessException;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@UnitTest
 class UploadCleanupServiceTest {
 
     @Mock

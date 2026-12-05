@@ -1,5 +1,6 @@
 package com.mos.user.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.TimeConstants;
 import com.mos.security.CurrentUser;
 import com.mos.user.model.vo.DailyOnlineRewardVO;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class DailyOnlineRewardIntegrationTest {
 
     @Autowired

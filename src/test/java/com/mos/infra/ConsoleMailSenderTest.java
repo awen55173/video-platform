@@ -1,11 +1,13 @@
 package com.mos.infra;
 
+import com.mos.testsupport.SliceTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@SliceTest
 class ConsoleMailSenderTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()

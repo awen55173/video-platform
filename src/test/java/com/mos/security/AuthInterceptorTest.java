@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.testsupport.SliceTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BaseResponse;
 import com.mos.common.ErrorCode;
@@ -31,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class AuthInterceptorTest {
 
     @Mock

@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.IntegrationTest;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.ErrorCause;
 import co.elastic.clients.elasticsearch._types.ErrorResponse;
@@ -54,6 +55,7 @@ import static org.mockito.Mockito.when;
 /**
  * Canal -> ES/Redis 故障恢复集成测试：模拟 ES 宕机期间变更积压、rollback + 指数退避，以及 ES 恢复后的幂等重放收敛
  */
+@IntegrationTest
 class CanalFaultRecoveryIntegrationTest {
 
     @Test

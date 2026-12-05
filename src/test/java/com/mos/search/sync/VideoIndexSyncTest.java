@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.UnitTest;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.search.config.ElasticsearchIndexInitializer;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class VideoIndexSyncTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();

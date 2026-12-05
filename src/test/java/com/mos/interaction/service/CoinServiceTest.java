@@ -1,5 +1,6 @@
 package com.mos.interaction.service;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.RedisConstants;
@@ -42,6 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@UnitTest
 class CoinServiceTest {
 
     @Mock

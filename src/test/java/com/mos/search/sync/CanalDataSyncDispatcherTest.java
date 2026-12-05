@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.SliceTest;
 import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 
+@SliceTest
 class CanalDataSyncDispatcherTest {
 
     @Test

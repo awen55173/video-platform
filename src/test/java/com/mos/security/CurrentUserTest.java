@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import org.junit.jupiter.api.AfterEach;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class CurrentUserTest {
 
     @AfterEach

@@ -1,5 +1,6 @@
 package com.mos.user.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.user.model.vo.DailyOnlineRewardVO;
 import com.mos.user.service.DailyOnlineRewardService;
@@ -20,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class RewardControllerTest {
 
     @Mock

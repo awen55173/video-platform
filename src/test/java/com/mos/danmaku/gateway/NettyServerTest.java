@@ -1,5 +1,6 @@
 package com.mos.danmaku.gateway;
 
+import com.mos.testsupport.SliceTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@SliceTest
 class NettyServerTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();

@@ -1,5 +1,6 @@
 package com.mos.upload;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class UploadPolicyTest {
 
     @Test

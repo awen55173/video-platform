@@ -1,5 +1,6 @@
 package com.mos.config;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@SliceTest
 class RedissonConfigTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()

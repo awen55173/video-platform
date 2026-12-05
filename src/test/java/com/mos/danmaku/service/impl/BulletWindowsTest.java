@@ -1,5 +1,6 @@
 package com.mos.danmaku.service.impl;
 
+import com.mos.testsupport.IntegrationTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -56,6 +57,7 @@ import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class BulletWindowsTest {
 
     @Autowired

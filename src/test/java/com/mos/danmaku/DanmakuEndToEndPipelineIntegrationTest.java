@@ -1,5 +1,6 @@
 package com.mos.danmaku;
 
+import com.mos.testsupport.IntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.config.NettyDanmakuConfig;
@@ -69,6 +70,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@IntegrationTest
 class DanmakuEndToEndPipelineIntegrationTest {
 
     private static final long TEST_USER_ID = 1001L;

@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.UnitTest;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.mos.common.RedisConstants;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class VideoCacheSyncTest {
 
     @Test

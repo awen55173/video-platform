@@ -1,5 +1,6 @@
 package com.mos.video.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.video.model.entity.Video;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @SpringBootTest
 @ActiveProfiles("test")
 @Transactional
+@IntegrationTest
 class VideoLookupIntegrationTest {
 
     @Autowired

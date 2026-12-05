@@ -1,5 +1,6 @@
 package com.mos.danmaku.gateway;
 
+import com.mos.testsupport.UnitTest;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
@@ -7,6 +8,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class DanmakuProtocolTest {
 
     @Test

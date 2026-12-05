@@ -1,5 +1,6 @@
 package com.mos.media.service.impl;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.config.TestUploadObjectsConfig.InMemoryUploadObjects;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+@UnitTest
 class MediaThumbnailsImplTest {
 
     private InMemoryUploadObjects uploadObjects;

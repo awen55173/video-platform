@@ -1,5 +1,6 @@
 package com.mos.comment.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.comment.model.dto.CreateCommentRequest;
 import com.mos.comment.model.vo.CommentVO;
 import com.mos.common.BusinessException;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @ActiveProfiles("test")
 @Transactional
 @TestPropertySource(properties = "mos.rate-limit.comment-per-minute=1000")
+@IntegrationTest
 class CommentIntegrationTest {
 
     @Autowired

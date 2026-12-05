@@ -1,5 +1,6 @@
 package com.mos.search.service.impl;
 
+import com.mos.testsupport.UnitTest;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -63,6 +64,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class SearchIndexRebuildServiceTest {
 
     private ElasticsearchOperations esOps;

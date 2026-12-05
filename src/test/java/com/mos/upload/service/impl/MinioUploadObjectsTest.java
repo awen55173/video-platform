@@ -1,5 +1,6 @@
 package com.mos.upload.service.impl;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.config.MinioConfig;
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@UnitTest
 class MinioUploadObjectsTest {
 
     private static final String UPLOAD_ID = "550e8400-e29b-41d4-a716-446655440000";

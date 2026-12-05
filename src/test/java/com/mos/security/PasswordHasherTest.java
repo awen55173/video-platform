@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.testsupport.UnitTest;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -7,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class PasswordHasherTest {
 
     private final PasswordHasher passwordHasher = new PasswordHasher();

@@ -1,5 +1,6 @@
 package com.mos.interaction.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.interaction.model.dto.VideoActionRequest;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest
 @ActiveProfiles("test")
 @TestPropertySource(properties = "mos.rate-limit.coin-per-minute=1000")
+@IntegrationTest
 class CoinConcurrencyIntegrationTest {
 
     @Autowired

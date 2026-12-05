@@ -1,5 +1,6 @@
 package com.mos.search.config;
 
+import com.mos.testsupport.UnitTest;
 import com.mos.search.model.doc.SearchIndexConstants;
 import com.mos.search.model.doc.UserDoc;
 import com.mos.search.model.doc.VideoDoc;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class ElasticsearchIndexInitializerTest {
 
     @Test

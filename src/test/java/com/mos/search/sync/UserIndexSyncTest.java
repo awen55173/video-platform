@@ -1,5 +1,6 @@
 package com.mos.search.sync;
 
+import com.mos.testsupport.UnitTest;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.ErrorCause;
 import co.elastic.clients.elasticsearch._types.ErrorResponse;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+@UnitTest
 class UserIndexSyncTest {
 
     @Test

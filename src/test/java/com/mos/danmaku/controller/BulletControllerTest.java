@@ -1,5 +1,6 @@
 package com.mos.danmaku.controller;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.common.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@IntegrationTest
 class BulletControllerTest {
 
     @Autowired

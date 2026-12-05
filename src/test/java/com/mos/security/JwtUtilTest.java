@@ -1,5 +1,6 @@
 package com.mos.security;
 
+import com.mos.testsupport.UnitTest;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@UnitTest
 class JwtUtilTest {
 
     private static final String SECRET_A = Base64.getEncoder()

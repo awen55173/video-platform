@@ -1,5 +1,6 @@
 package com.mos.config;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import io.minio.MinioClient;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@SliceTest
 class MinioConfigTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()

@@ -1,5 +1,6 @@
 package com.mos.upload.service;
 
+import com.mos.testsupport.IntegrationTest;
 import com.mos.config.TestUploadObjectsConfig.InMemoryUploadObjects;
 import com.mos.upload.UploadPolicy;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class UploadCleanupIntegrationTest {
 
     @Autowired

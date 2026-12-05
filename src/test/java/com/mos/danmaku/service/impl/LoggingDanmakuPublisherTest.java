@@ -1,5 +1,6 @@
 package com.mos.danmaku.service.impl;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.config.DanmakuConfig;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+@SliceTest
 class LoggingDanmakuPublisherTest {
 
     private static final Instant NOW = Instant.parse("2026-12-02T09:18:00Z");

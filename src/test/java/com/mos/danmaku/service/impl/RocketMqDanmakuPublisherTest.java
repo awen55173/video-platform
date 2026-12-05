@@ -1,5 +1,6 @@
 package com.mos.danmaku.service.impl;
 
+import com.mos.testsupport.SliceTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@SliceTest
 class RocketMqDanmakuPublisherTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();

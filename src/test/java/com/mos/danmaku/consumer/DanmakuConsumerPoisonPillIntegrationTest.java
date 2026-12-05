@@ -1,5 +1,6 @@
 package com.mos.danmaku.consumer;
 
+import com.mos.testsupport.IntegrationTest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.config.RocketMqDanmakuConfig;
 import com.mos.danmaku.model.event.DanmakuEvent;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.verify;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@IntegrationTest
 class DanmakuConsumerPoisonPillIntegrationTest {
 
     @Autowired

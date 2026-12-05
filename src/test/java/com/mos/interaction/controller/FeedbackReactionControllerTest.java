@@ -1,5 +1,6 @@
 package com.mos.interaction.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.interaction.model.dto.FeedbackReactionRequest;
@@ -25,6 +26,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class FeedbackReactionControllerTest {
 
     @Mock

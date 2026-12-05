@@ -1,5 +1,6 @@
 package com.mos.config;
 
+import com.mos.testsupport.SliceTest;
 import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.client.impl.SimpleCanalConnector;
 import com.mos.common.BusinessException;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+@SliceTest
 class CanalConfigTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()

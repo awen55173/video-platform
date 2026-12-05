@@ -1,5 +1,6 @@
 package com.mos.comment.controller;
 
+import com.mos.testsupport.SliceTest;
 import com.mos.comment.model.dto.CreateCommentRequest;
 import com.mos.comment.model.vo.CommentVO;
 import com.mos.comment.service.CommentService;
@@ -27,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
+@SliceTest
 class CommentControllerTest {
 
     @Mock

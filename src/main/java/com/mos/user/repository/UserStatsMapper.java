@@ -47,4 +47,10 @@ public interface UserStatsMapper extends BaseMapper<UserStats> {
      */
     @Update("UPDATE user_stats SET followers = followers - 1 WHERE user_id = #{userId} AND followers > 0 AND is_delete = 0")
     int decrementFollowersCount(@Param("userId") Long userId);
+
+    /**
+     * 原子递减用户作品数（防止减为负数，要求原计数 > 0）
+     */
+    @Update("UPDATE user_stats SET video_count = video_count - 1 WHERE user_id = #{userId} AND video_count > 0 AND is_delete = 0")
+    int decrementVideoCount(@Param("userId") Long userId);
 }

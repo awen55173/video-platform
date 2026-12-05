@@ -84,4 +84,29 @@ public interface VideoMapper extends BaseMapper<Video> {
             @Param("title") String title,
             @Param("description") String description,
             @Param("status") Integer status);
+
+    /**
+     * 更新创作者稿件上下架状态
+     */
+    @Update("""
+            UPDATE video
+            SET status = #{status},
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE video_id = #{videoId} AND user_id = #{userId} AND is_delete = 0
+            """)
+    int updateCreatorVideoStatus(
+            @Param("videoId") Long videoId,
+            @Param("userId") Long userId,
+            @Param("status") Integer status);
+
+    /**
+     * 逻辑删除创作者个人未删除稿件
+     */
+    @Update("""
+            UPDATE video
+            SET is_delete = 1,
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE video_id = #{videoId} AND user_id = #{userId} AND is_delete = 0
+            """)
+    int softDeleteCreatorVideo(@Param("videoId") Long videoId, @Param("userId") Long userId);
 }

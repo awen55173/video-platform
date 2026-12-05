@@ -3,13 +3,16 @@ package com.mos.creator.controller;
 import com.mos.common.BaseResponse;
 import com.mos.common.ResultUtils;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
+import com.mos.creator.model.dto.CreatorVideoStatusRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.CreatorWorkspaceService;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -46,5 +49,24 @@ public class CreatorWorkspaceController {
             @PathVariable("id") long videoId,
             @Valid @RequestBody CreatorVideoEditRequest req) {
         return ResultUtils.success(creatorWorkspaceService.editVideo(videoId, req));
+    }
+
+    /**
+     * 创作者切换稿件上下架状态（已发布->已下架 或 已下架->待审核）
+     */
+    @PutMapping("/videos/{id}/status")
+    public BaseResponse<CreatorVideoItemVO> updateVideoStatus(
+            @PathVariable("id") long videoId,
+            @Valid @RequestBody CreatorVideoStatusRequest req) {
+        return ResultUtils.success(creatorWorkspaceService.updateVideoStatus(videoId, req));
+    }
+
+    /**
+     * 创作者逻辑删除个人稿件
+     */
+    @DeleteMapping("/videos/{id}")
+    public BaseResponse<Void> deleteVideo(@PathVariable("id") long videoId) {
+        creatorWorkspaceService.deleteVideo(videoId);
+        return ResultUtils.success(null);
     }
 }

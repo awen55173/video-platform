@@ -2,28 +2,39 @@ package com.mos.creator.service.impl;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.RedisConstants;
 import com.mos.common.ThrowUtils;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
+import com.mos.creator.model.dto.CreatorVideoStatusRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.CreatorWorkspaceService;
 import com.mos.security.CurrentUser;
+import com.mos.user.repository.UserStatsMapper;
 import com.mos.video.model.entity.Video;
 import com.mos.video.model.entity.VideoStats;
 import com.mos.video.model.enums.VideoStatus;
 import com.mos.video.repository.VideoMapper;
 import com.mos.video.repository.VideoStatsMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
  * 创作者工作台服务实现
  */
+@Slf4j
 @Service
 public class CreatorWorkspaceServiceImpl implements CreatorWorkspaceService {
 
@@ -35,10 +46,28 @@ public class CreatorWorkspaceServiceImpl implements CreatorWorkspaceService {
 
     private final VideoMapper videoMapper;
     private final VideoStatsMapper videoStatsMapper;
+    private final UserStatsMapper userStatsMapper;
+    private final StringRedisTemplate stringRedisTemplate;
 
-    public CreatorWorkspaceServiceImpl(VideoMapper videoMapper, VideoStatsMapper videoStatsMapper) {
+    @Autowired
+    public CreatorWorkspaceServiceImpl(
+            VideoMapper videoMapper,
+            VideoStatsMapper videoStatsMapper,
+            UserStatsMapper userStatsMapper,
+            ObjectProvider<StringRedisTemplate> stringRedisTemplateProvider) {
+        this(videoMapper, videoStatsMapper, userStatsMapper,
+                stringRedisTemplateProvider == null ? null : stringRedisTemplateProvider.getIfAvailable());
+    }
+
+    public CreatorWorkspaceServiceImpl(
+            VideoMapper videoMapper,
+            VideoStatsMapper videoStatsMapper,
+            UserStatsMapper userStatsMapper,
+            StringRedisTemplate stringRedisTemplate) {
         this.videoMapper = videoMapper;
         this.videoStatsMapper = videoStatsMapper;
+        this.userStatsMapper = userStatsMapper;
+        this.stringRedisTemplate = stringRedisTemplate;
     }
 
     @Override
@@ -130,10 +159,97 @@ public class CreatorWorkspaceServiceImpl implements CreatorWorkspaceService {
             video.setTitle(newTitle);
             video.setDescription(newDescription);
             video.setStatus(nextStatus);
+            evictVideoDetailCacheAfterCommit(videoId);
         }
 
         VideoStats stats = videoStatsMapper.selectById(videoId);
         return CreatorVideoItemVO.from(video, stats);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public CreatorVideoItemVO updateVideoStatus(long videoId, CreatorVideoStatusRequest req) {
+        long actorUserId = CurrentUser.requireUserId();
+        ThrowUtils.throwIf(videoId <= 0 || req == null
+                        || req.getTargetStatus() == null || req.getExpectedStatus() == null,
+                ErrorCode.PARAMS_ERROR, "参数非法");
+        int targetStatus = req.getTargetStatus();
+        int expectedStatus = req.getExpectedStatus();
+        ThrowUtils.throwIf(!isValidStatusCode(targetStatus) || !isValidStatusCode(expectedStatus),
+                ErrorCode.PARAMS_ERROR, "非法的视频状态码");
+
+        Video video = owned(actorUserId, videoId);
+        if (!Objects.equals(video.getStatus(), expectedStatus)) {
+            throw new BusinessException(ErrorCode.CONFLICT_ERROR, "稿件状态已变更，请刷新后重试");
+        }
+        if (!isAllowedCreatorTransition(expectedStatus, targetStatus)) {
+            throw new BusinessException(ErrorCode.PARAMS_ERROR, "不允许从当前状态变更为目标状态");
+        }
+
+        int updated = videoMapper.updateCreatorVideoStatus(videoId, actorUserId, targetStatus);
+        ThrowUtils.throwIf(updated != 1, ErrorCode.OPERATION_ERROR, "更新稿件状态失败");
+        video.setStatus(targetStatus);
+        evictVideoDetailCacheAfterCommit(videoId);
+
+        VideoStats stats = videoStatsMapper.selectById(videoId);
+        return CreatorVideoItemVO.from(video, stats);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteVideo(long videoId) {
+        long actorUserId = CurrentUser.requireUserId();
+        ThrowUtils.throwIf(videoId <= 0, ErrorCode.PARAMS_ERROR, "参数非法");
+
+        owned(actorUserId, videoId);
+        int deleted = videoMapper.softDeleteCreatorVideo(videoId, actorUserId);
+        ThrowUtils.throwIf(deleted != 1, ErrorCode.OPERATION_ERROR, "删除稿件失败");
+
+        int decremented = userStatsMapper.decrementVideoCount(actorUserId);
+        ThrowUtils.throwIf(decremented != 1, ErrorCode.OPERATION_ERROR, "更新作品计数失败");
+
+        evictVideoDetailCacheAfterCommit(videoId);
+    }
+
+    private void evictVideoDetailCacheAfterCommit(long videoId) {
+        if (stringRedisTemplate == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    safeEvictVideoDetailCache(videoId);
+                }
+            });
+            return;
+        }
+        safeEvictVideoDetailCache(videoId);
+    }
+
+    private void safeEvictVideoDetailCache(long videoId) {
+        String cacheKey = RedisConstants.videoDetailKey(videoId);
+        try {
+            stringRedisTemplate.delete(cacheKey);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to evict video detail cache key={} after creator mutation", cacheKey, ex);
+        }
+    }
+
+    private static boolean isValidStatusCode(int status) {
+        for (VideoStatus value : VideoStatus.values()) {
+            if (value.getCode() == status) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedCreatorTransition(int currentStatus, int targetStatus) {
+        // 创作者端仅允许：已发布 -> 已下架、已下架 -> 待审核
+        return (currentStatus == VideoStatus.PUBLISHED.getCode() && targetStatus == VideoStatus.OFFLINE.getCode())
+                || (currentStatus == VideoStatus.OFFLINE.getCode()
+                && targetStatus == VideoStatus.PENDING_REVIEW.getCode());
     }
 
     private static String nonNull(String value) {

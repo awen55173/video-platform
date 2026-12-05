@@ -2,11 +2,14 @@ package com.mos.creator.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.common.RedisConstants;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
+import com.mos.creator.model.dto.CreatorVideoStatusRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.impl.CreatorWorkspaceServiceImpl;
 import com.mos.security.CurrentUser;
+import com.mos.user.repository.UserStatsMapper;
 import com.mos.video.model.entity.Video;
 import com.mos.video.model.entity.VideoStats;
 import com.mos.video.model.enums.VideoStatus;
@@ -17,7 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -47,14 +53,23 @@ class CreatorWorkspaceServiceTest {
     @Mock
     private VideoStatsMapper videoStatsMapper;
 
+    @Mock
+    private UserStatsMapper userStatsMapper;
+
+    @Mock
+    private StringRedisTemplate stringRedisTemplate;
+
     @AfterEach
     void tearDown() {
         RequestContextHolder.resetRequestAttributes();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
     void ownedLocksAndReturnsVideoForOwnerAndHidesNonOwnedAsNotFound() {
-        CreatorWorkspaceService service = new CreatorWorkspaceServiceImpl(videoMapper, videoStatsMapper);
+        CreatorWorkspaceService service = newService();
 
         Video ownedVideo = buildVideo(2001L, 1001L, VideoStatus.PUBLISHED.getCode(), "我的稿件");
         when(videoMapper.selectOwnedForUpdate(2001L, 1001L)).thenReturn(ownedVideo);
@@ -79,7 +94,7 @@ class CreatorWorkspaceServiceTest {
 
     @Test
     void listVideosUsesLimitPlusOneForHasMoreAndBatchLoadsStats() {
-        CreatorWorkspaceService service = new CreatorWorkspaceServiceImpl(videoMapper, videoStatsMapper);
+        CreatorWorkspaceService service = newService();
 
         // 未登录直接拒绝
         BusinessException notLoginEx = assertThrows(BusinessException.class, () -> service.listVideos(1, 20));
@@ -146,7 +161,7 @@ class CreatorWorkspaceServiceTest {
 
     @Test
     void editVideoDemotesPublishedToPendingAndRejectsStaleExpectedValues() {
-        CreatorWorkspaceService service = new CreatorWorkspaceServiceImpl(videoMapper, videoStatsMapper);
+        CreatorWorkspaceService service = newService();
         authenticateAs(1001L);
 
         // 1. 已发布视频编辑内容 -> 状态回退为 PENDING_REVIEW(1)
@@ -218,6 +233,122 @@ class CreatorWorkspaceServiceTest {
         assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
                 assertThrows(BusinessException.class,
                         () -> service.editVideo(2001L, editRequest("新标题", "", null, "简介"))).getCode());
+    }
+
+    @Test
+    void updateVideoStatusEnforcesStateMachineAndExpectedStatus() {
+        CreatorWorkspaceService service = newService();
+        authenticateAs(1001L);
+
+        // 1. 已发布(2) -> 已下架(0) 成功并失效缓存
+        Video published = buildVideo(2001L, 1001L, VideoStatus.PUBLISHED.getCode(), "已发布");
+        when(videoMapper.selectOwnedForUpdate(2001L, 1001L)).thenReturn(published);
+        when(videoMapper.updateCreatorVideoStatus(2001L, 1001L, VideoStatus.OFFLINE.getCode())).thenReturn(1);
+
+        CreatorVideoItemVO offlined = service.updateVideoStatus(
+                2001L, statusRequest(VideoStatus.PUBLISHED.getCode(), VideoStatus.OFFLINE.getCode()));
+        assertEquals(VideoStatus.OFFLINE.getCode(), offlined.getStatus());
+        assertEquals(VideoStatus.OFFLINE.getLabel(), offlined.getStatusLabel());
+        verify(stringRedisTemplate).delete(RedisConstants.videoDetailKey(2001L));
+
+        // 2. 已下架(0) -> 待审核(1) 成功并失效缓存
+        Video offline = buildVideo(2002L, 1001L, VideoStatus.OFFLINE.getCode(), "已下架");
+        when(videoMapper.selectOwnedForUpdate(2002L, 1001L)).thenReturn(offline);
+        when(videoMapper.updateCreatorVideoStatus(2002L, 1001L, VideoStatus.PENDING_REVIEW.getCode())).thenReturn(1);
+
+        CreatorVideoItemVO resubmitted = service.updateVideoStatus(
+                2002L, statusRequest(VideoStatus.OFFLINE.getCode(), VideoStatus.PENDING_REVIEW.getCode()));
+        assertEquals(VideoStatus.PENDING_REVIEW.getCode(), resubmitted.getStatus());
+        verify(stringRedisTemplate).delete(RedisConstants.videoDetailKey(2002L));
+
+        // 3. 期望状态不匹配 -> CONFLICT_ERROR("稿件状态已变更，请刷新后重试")
+        Video changed = buildVideo(2003L, 1001L, VideoStatus.OFFLINE.getCode(), "已被修改");
+        when(videoMapper.selectOwnedForUpdate(2003L, 1001L)).thenReturn(changed);
+        BusinessException conflictEx = assertThrows(BusinessException.class,
+                () -> service.updateVideoStatus(
+                        2003L, statusRequest(VideoStatus.PUBLISHED.getCode(), VideoStatus.OFFLINE.getCode())));
+        assertEquals(ErrorCode.CONFLICT_ERROR.getCode(), conflictEx.getCode());
+        assertEquals("稿件状态已变更，请刷新后重试", conflictEx.getMessage());
+
+        // 4. 非法状态流转一律拒绝（待审核->已下架、已下架->已发布、待审核->已发布、已发布->待审核、同态流转）
+        Video pending = buildVideo(2004L, 1001L, VideoStatus.PENDING_REVIEW.getCode(), "待审核");
+        when(videoMapper.selectOwnedForUpdate(2004L, 1001L)).thenReturn(pending);
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> service.updateVideoStatus(
+                        2004L, statusRequest(VideoStatus.PENDING_REVIEW.getCode(), VideoStatus.OFFLINE.getCode()))).getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> service.updateVideoStatus(
+                        2004L, statusRequest(VideoStatus.PENDING_REVIEW.getCode(), VideoStatus.PUBLISHED.getCode()))).getCode());
+        when(videoMapper.selectOwnedForUpdate(2006L, 1001L))
+                .thenReturn(buildVideo(2006L, 1001L, VideoStatus.OFFLINE.getCode(), "纯下架"));
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> service.updateVideoStatus(
+                        2006L, statusRequest(VideoStatus.OFFLINE.getCode(), VideoStatus.PUBLISHED.getCode()))).getCode());
+        when(videoMapper.selectOwnedForUpdate(2005L, 1001L))
+                .thenReturn(buildVideo(2005L, 1001L, VideoStatus.PUBLISHED.getCode(), "已发布"));
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> service.updateVideoStatus(
+                        2005L, statusRequest(VideoStatus.PUBLISHED.getCode(), VideoStatus.PENDING_REVIEW.getCode()))).getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> service.updateVideoStatus(
+                        2006L, statusRequest(VideoStatus.OFFLINE.getCode(), VideoStatus.OFFLINE.getCode()))).getCode());
+
+        // 5. 非法状态码与他人/不存在视频
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.updateVideoStatus(2001L, statusRequest(2, 99))).getCode());
+        when(videoMapper.selectOwnedForUpdate(9999L, 1001L)).thenReturn(null);
+        BusinessException missingEx = assertThrows(BusinessException.class,
+                () -> service.updateVideoStatus(9999L, statusRequest(2, 0)));
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(), missingEx.getCode());
+        assertEquals("视频不存在", missingEx.getMessage());
+    }
+
+    @Test
+    void deleteVideoSoftDeletesDecrementsCountAndEvictsCacheOnlyAfterCommit() {
+        CreatorWorkspaceService service = newService();
+        authenticateAs(1001L);
+
+        // 1. 激活事务同步：提交前不删缓存，afterCommit 才删除缓存
+        Video owned = buildVideo(2001L, 1001L, VideoStatus.OFFLINE.getCode(), "待删除");
+        when(videoMapper.selectOwnedForUpdate(2001L, 1001L)).thenReturn(owned);
+        when(videoMapper.softDeleteCreatorVideo(2001L, 1001L)).thenReturn(1);
+        when(userStatsMapper.decrementVideoCount(1001L)).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        service.deleteVideo(2001L);
+        verify(videoMapper).softDeleteCreatorVideo(2001L, 1001L);
+        verify(userStatsMapper).decrementVideoCount(1001L);
+        verify(stringRedisTemplate, never()).delete(RedisConstants.videoDetailKey(2001L));
+
+        for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+            sync.afterCommit();
+        }
+        TransactionSynchronizationManager.clearSynchronization();
+        verify(stringRedisTemplate).delete(RedisConstants.videoDetailKey(2001L));
+
+        // 2. 计数扣减受影响行数为 0 -> 抛 OPERATION_ERROR，且回滚不触达 afterCommit
+        when(videoMapper.selectOwnedForUpdate(2002L, 1001L))
+                .thenReturn(buildVideo(2002L, 1001L, VideoStatus.OFFLINE.getCode(), "计数异常"));
+        when(videoMapper.softDeleteCreatorVideo(2002L, 1001L)).thenReturn(1);
+        when(userStatsMapper.decrementVideoCount(1001L)).thenReturn(0);
+
+        TransactionSynchronizationManager.initSynchronization();
+        BusinessException countEx = assertThrows(BusinessException.class, () -> service.deleteVideo(2002L));
+        assertEquals(ErrorCode.OPERATION_ERROR.getCode(), countEx.getCode());
+        assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
+        verify(stringRedisTemplate, never()).delete(RedisConstants.videoDetailKey(2002L));
+    }
+
+    private CreatorWorkspaceService newService() {
+        return new CreatorWorkspaceServiceImpl(videoMapper, videoStatsMapper, userStatsMapper, stringRedisTemplate);
+    }
+
+    private static CreatorVideoStatusRequest statusRequest(int expectedStatus, int targetStatus) {
+        CreatorVideoStatusRequest req = new CreatorVideoStatusRequest();
+        req.setExpectedStatus(expectedStatus);
+        req.setTargetStatus(targetStatus);
+        return req;
     }
 
     private static CreatorVideoEditRequest editRequest(

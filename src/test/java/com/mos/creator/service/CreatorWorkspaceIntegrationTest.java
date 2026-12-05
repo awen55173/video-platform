@@ -3,11 +3,15 @@ package com.mos.creator.service;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
+import com.mos.creator.model.dto.CreatorVideoStatusRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
+import com.mos.danmaku.service.BulletWindows;
+import com.mos.media.service.MediaReferenceService;
 import com.mos.security.CurrentUser;
 import com.mos.video.model.entity.Video;
 import com.mos.video.model.enums.VideoStatus;
+import com.mos.video.service.VideoLookup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +43,15 @@ class CreatorWorkspaceIntegrationTest {
 
     @Autowired
     private CreatorWorkspaceService creatorWorkspaceService;
+
+    @Autowired
+    private VideoLookup videoLookup;
+
+    @Autowired
+    private BulletWindows bulletWindows;
+
+    @Autowired
+    private MediaReferenceService mediaReferenceService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -78,8 +91,57 @@ class CreatorWorkspaceIntegrationTest {
                     is_delete       TINYINT      NOT NULL DEFAULT 0
                 )
                 """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS user_stats (
+                    user_id                 BIGINT       NOT NULL PRIMARY KEY,
+                    followers               BIGINT       NOT NULL DEFAULT 0,
+                    following               BIGINT       NOT NULL DEFAULT 0,
+                    video_count             BIGINT       NOT NULL DEFAULT 0,
+                    coin_count              BIGINT       NOT NULL DEFAULT 0,
+                    last_online_reward_date DATE,
+                    create_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    update_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    is_delete               TINYINT      NOT NULL DEFAULT 0
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS `user` (
+                    user_id     BIGINT        NOT NULL PRIMARY KEY,
+                    phone       VARCHAR(32)   NULL,
+                    email       VARCHAR(128)  NULL,
+                    password    VARCHAR(255)  NOT NULL DEFAULT '',
+                    nickname    VARCHAR(64)   NOT NULL DEFAULT '',
+                    avatar      VARCHAR(2048) NOT NULL DEFAULT '',
+                    gender      TINYINT       NOT NULL DEFAULT 0,
+                    description VARCHAR(1024) NOT NULL DEFAULT '',
+                    state       VARCHAR(32)   NOT NULL DEFAULT 'normal',
+                    role        VARCHAR(32)   NOT NULL DEFAULT 'user',
+                    create_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    update_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                    is_delete   TINYINT       NOT NULL DEFAULT 0
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE IF NOT EXISTS bullet (
+                    bullet_id     BIGINT       NOT NULL PRIMARY KEY,
+                    video_id      BIGINT       NOT NULL,
+                    user_id       BIGINT       NOT NULL,
+                    content       VARCHAR(512) NOT NULL DEFAULT '',
+                    color         VARCHAR(32)  NOT NULL DEFAULT '#FFFFFF',
+                    playback_time DOUBLE       NOT NULL DEFAULT 0,
+                    like_count    BIGINT       NOT NULL DEFAULT 0,
+                    create_time   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+                )
+                """);
+        jdbcTemplate.execute("DELETE FROM bullet");
+        jdbcTemplate.execute("DELETE FROM user_stats");
+        jdbcTemplate.execute("DELETE FROM `user`");
         jdbcTemplate.execute("DELETE FROM video_stats");
         jdbcTemplate.execute("DELETE FROM video");
+
+        jdbcTemplate.update(
+                "INSERT INTO user_stats (user_id, followers, following, video_count, coin_count, is_delete) VALUES (?, 0, 0, 3, 0, 0)",
+                1001L);
 
         // 创作者 1001：3 条未删除稿件（分别处于 已发布=2 / 待审核=1 / 已下架=0）+ 1 条已删除稿件
         jdbcTemplate.update(
@@ -91,9 +153,9 @@ class CreatorWorkspaceIntegrationTest {
                         + "VALUES (?, ?, 1, ?, ?, TIMESTAMP '2026-12-05 11:00:00', 0)",
                 2002L, 1001L, "待审核稿件", VideoStatus.PENDING_REVIEW.getCode());
         jdbcTemplate.update(
-                "INSERT INTO video (video_id, user_id, category_id, title, status, create_time, is_delete) "
-                        + "VALUES (?, ?, 1, ?, ?, TIMESTAMP '2026-12-05 12:00:00', 0)",
-                2003L, 1001L, "已发布稿件", VideoStatus.PUBLISHED.getCode());
+                "INSERT INTO video (video_id, user_id, category_id, title, file_url, status, create_time, is_delete) "
+                        + "VALUES (?, ?, 1, ?, ?, ?, TIMESTAMP '2026-12-05 12:00:00', 0)",
+                2003L, 1001L, "已发布稿件", "/media/offline-test.mp4", VideoStatus.PUBLISHED.getCode());
         jdbcTemplate.update(
                 "INSERT INTO video (video_id, user_id, category_id, title, status, create_time, is_delete) "
                         + "VALUES (?, ?, 1, ?, ?, TIMESTAMP '2026-12-05 13:00:00', 1)",
@@ -258,5 +320,74 @@ class CreatorWorkspaceIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void offlineVideoBlocksSearchFilterDanmakuAndMediaAccess() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 1001L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        // 下架前：搜索二次校验、弹幕发送校验、历史弹幕读取、媒体代理引用均放行
+        assertTrue(videoLookup.findPublishedIds(List.of(2003L)).contains(2003L));
+        videoLookup.requirePublished(2003L);
+        assertEquals(0, bulletWindows.getWindow(2003L, 0, null, null, 20).items().size());
+        assertTrue(mediaReferenceService.isReferenced("offline-test.mp4"));
+
+        // 下架：PUBLISHED(2) -> OFFLINE(0)
+        CreatorVideoStatusRequest offlineReq = new CreatorVideoStatusRequest();
+        offlineReq.setExpectedStatus(VideoStatus.PUBLISHED.getCode());
+        offlineReq.setTargetStatus(VideoStatus.OFFLINE.getCode());
+        CreatorVideoItemVO offlined = creatorWorkspaceService.updateVideoStatus(2003L, offlineReq);
+        assertEquals(VideoStatus.OFFLINE.getCode(), offlined.getStatus());
+
+        // 下架后：搜索二次过滤屏蔽、弹幕发送拒绝、历史弹幕读取拒绝、媒体代理引用失效
+        assertTrue(videoLookup.findPublishedIds(List.of(2003L)).isEmpty());
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(),
+                assertThrows(BusinessException.class, () -> videoLookup.requirePublished(2003L)).getCode());
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> bulletWindows.getWindow(2003L, 0, null, null, 20)).getCode());
+        assertFalse(mediaReferenceService.isReferenced("offline-test.mp4"));
+
+        // 重新提交：OFFLINE(0) -> PENDING_REVIEW(1)
+        CreatorVideoStatusRequest resubmitReq = new CreatorVideoStatusRequest();
+        resubmitReq.setExpectedStatus(VideoStatus.OFFLINE.getCode());
+        resubmitReq.setTargetStatus(VideoStatus.PENDING_REVIEW.getCode());
+        CreatorVideoItemVO resubmitted = creatorWorkspaceService.updateVideoStatus(2003L, resubmitReq);
+        assertEquals(VideoStatus.PENDING_REVIEW.getCode(), resubmitted.getStatus());
+
+        // 待审核不可再直接切下架
+        CreatorVideoStatusRequest illegalReq = new CreatorVideoStatusRequest();
+        illegalReq.setExpectedStatus(VideoStatus.PENDING_REVIEW.getCode());
+        illegalReq.setTargetStatus(VideoStatus.OFFLINE.getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> creatorWorkspaceService.updateVideoStatus(2003L, illegalReq)).getCode());
+    }
+
+    @Test
+    void deleteVideoUpdatesSoftDeleteAndCountAtomicallyAndRollsBackOnZeroCount() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 1001L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        // 正常删除 2001：is_delete=1 且 user_stats.video_count 3 -> 2
+        creatorWorkspaceService.deleteVideo(2001L);
+        Integer isDelete2001 = jdbcTemplate.queryForObject(
+                "SELECT is_delete FROM video WHERE video_id = 2001", Integer.class);
+        Long videoCountAfterDelete = jdbcTemplate.queryForObject(
+                "SELECT video_count FROM user_stats WHERE user_id = 1001", Long.class);
+        assertEquals(1, isDelete2001);
+        assertEquals(2L, videoCountAfterDelete);
+
+        // 当 user_stats.video_count = 0 时尝试删除 2002 -> 抛 OPERATION_ERROR 且事务回滚，2002 仍为未删除
+        jdbcTemplate.update("UPDATE user_stats SET video_count = 0 WHERE user_id = 1001");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> creatorWorkspaceService.deleteVideo(2002L));
+        assertEquals(ErrorCode.OPERATION_ERROR.getCode(), ex.getCode());
+        Integer isDelete2002 = jdbcTemplate.queryForObject(
+                "SELECT is_delete FROM video WHERE video_id = 2002", Integer.class);
+        assertEquals(0, isDelete2002);
     }
 }

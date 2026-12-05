@@ -4,6 +4,7 @@ import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
+import com.mos.creator.model.dto.CreatorVideoStatusRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.CreatorWorkspaceService;
@@ -23,8 +24,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -158,5 +161,58 @@ class CreatorWorkspaceControllerTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
+    }
+
+    @Test
+    void routesPutVideoStatusAndDeleteVideoEndpoints() throws Exception {
+        CreatorVideoItemVO offlined = CreatorVideoItemVO.builder()
+                .videoId(2001L)
+                .status(VideoStatus.OFFLINE.getCode())
+                .statusLabel(VideoStatus.OFFLINE.getLabel())
+                .build();
+        when(creatorWorkspaceService.updateVideoStatus(eq(2001L), any(CreatorVideoStatusRequest.class)))
+                .thenReturn(offlined);
+
+        mockMvc.perform(put("/creator/videos/2001/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "expectedStatus": 2,
+                                  "targetStatus": 0
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.videoId").value(2001))
+                .andExpect(jsonPath("$.data.status").value(0))
+                .andExpect(jsonPath("$.data.statusLabel").value("已下架"));
+
+        verify(creatorWorkspaceService).updateVideoStatus(eq(2001L), any(CreatorVideoStatusRequest.class));
+
+        when(creatorWorkspaceService.updateVideoStatus(eq(2002L), any(CreatorVideoStatusRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.CONFLICT_ERROR, "稿件状态已变更，请刷新后重试"));
+
+        mockMvc.perform(put("/creator/videos/2002/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "expectedStatus": 2,
+                                  "targetStatus": 0
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.CONFLICT_ERROR.getCode()));
+
+        mockMvc.perform(put("/creator/videos/2001/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
+
+        mockMvc.perform(delete("/creator/videos/2001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(creatorWorkspaceService).deleteVideo(2001L);
     }
 }

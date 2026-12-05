@@ -8,12 +8,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.PageResult;
+import com.mos.common.RedisConstants;
 import com.mos.interaction.model.entity.Coin;
 import com.mos.interaction.model.entity.Favorite;
 import com.mos.interaction.model.entity.VideoLike;
 import com.mos.interaction.repository.CoinMapper;
 import com.mos.interaction.repository.FavoriteMapper;
 import com.mos.interaction.repository.VideoLikeMapper;
+import com.mos.search.sync.VideoCacheSync;
 import com.mos.security.CurrentUser;
 import com.mos.user.model.entity.User;
 import com.mos.user.repository.UserMapper;
@@ -37,13 +39,18 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.HashOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -51,6 +58,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -255,6 +267,95 @@ class VideoServiceTest {
         verify(videoLikeMapper).selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any());
         verify(coinMapper).exists(ArgumentMatchers.<Wrapper<Coin>>any());
         verify(favoriteMapper).selectOne(ArgumentMatchers.<Wrapper<Favorite>>any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getVideoDetailUsesRedisHashCacheAndReflectsCanalStatsUpdates() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+
+        Map<String, Map<Object, Object>> hashStore = new HashMap<>();
+        when(redisTemplate.hasKey(anyString())).thenAnswer(inv -> hashStore.containsKey(inv.getArgument(0, String.class)));
+        when(hashOps.entries(anyString())).thenAnswer(inv -> {
+            Map<Object, Object> stored = hashStore.get(inv.getArgument(0, String.class));
+            return stored == null ? Map.of() : new HashMap<>(stored);
+        });
+        doAnswer(inv -> {
+            String key = inv.getArgument(0, String.class);
+            Map<Object, Object> patch = inv.getArgument(1, Map.class);
+            hashStore.computeIfAbsent(key, k -> new HashMap<>()).putAll(patch);
+            return null;
+        }).when(hashOps).putAll(anyString(), anyMap());
+
+        VideoService cachedVideoService = new VideoServiceImpl(
+                videoMapper, videoStatsMapper, categoryMapper, userMapper, videoLookup,
+                videoLikeMapper, coinMapper, favoriteMapper, new ObjectMapper(), redisTemplate);
+
+        Video v1 = buildVideo(200001L, 100001L, 7, "[\"Java\",\"Canal\"]");
+        when(videoLookup.requirePublished(200001L)).thenReturn(v1);
+        when(videoStatsMapper.selectById(200001L)).thenReturn(buildStats(200001L, 88L, 9L, 3L));
+        when(userMapper.selectById(100001L)).thenReturn(buildUser(100001L, "测试UP主"));
+        Category cat = new Category();
+        cat.setCategoryId(7);
+        cat.setCategoryName("科技");
+        when(categoryMapper.selectById(7)).thenReturn(cat);
+
+        // 1. 首次查询未命中缓存 -> 查库并回填 Hash 与 TTL
+        VideoDetailVO first = cachedVideoService.getVideoDetail(200001L);
+        assertEquals(9L, first.getLikeCount());
+        assertEquals(List.of("Java", "Canal"), first.getTags());
+        verify(redisTemplate).expire(RedisConstants.videoDetailKey(200001L), RedisConstants.VIDEO_DETAIL_CACHE_TTL);
+
+        // 2. 第二次带登录态查询命中共享 Hash（不再查 video/stats/user/category），同时实时查询个人互动态
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 100009L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        VideoLike like = new VideoLike();
+        like.setLikeId(555001L);
+        when(videoLikeMapper.selectOne(ArgumentMatchers.<Wrapper<VideoLike>>any())).thenReturn(like);
+
+        VideoDetailVO second = cachedVideoService.getVideoDetail(200001L);
+        assertEquals(9L, second.getLikeCount());
+        assertTrue(second.isLiked());
+        assertEquals(555001L, second.getLikeId());
+        verify(videoLookup, times(1)).requirePublished(200001L);
+        verify(videoStatsMapper, times(1)).selectById(200001L);
+
+        // 3. 模拟点赞后 Canal 增量同步刷新缓存中的统计字段，第三次读取立即看到新点赞数
+        VideoCacheSync videoCacheSync = new VideoCacheSync(redisTemplate);
+        videoCacheSync.updateStatsIfCacheExists(200001L, 89L, 10L, 1L, 2L, 3L, 4L);
+
+        VideoDetailVO third = cachedVideoService.getVideoDetail(200001L);
+        assertEquals(89L, third.getViewCount());
+        assertEquals(10L, third.getLikeCount());
+        assertEquals(4L, third.getBulletCount());
+        verify(videoLookup, times(1)).requirePublished(200001L);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getVideoDetailDegradesToMysqlWhenRedisThrows() {
+        StringRedisTemplate redisTemplate = mock(StringRedisTemplate.class);
+        HashOperations<String, Object, Object> hashOps = mock(HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+        when(hashOps.entries(anyString())).thenThrow(new RuntimeException("redis read down"));
+        doThrow(new RuntimeException("redis write down")).when(hashOps).putAll(anyString(), anyMap());
+
+        VideoService cachedVideoService = new VideoServiceImpl(
+                videoMapper, videoStatsMapper, categoryMapper, userMapper, videoLookup,
+                videoLikeMapper, coinMapper, favoriteMapper, new ObjectMapper(), redisTemplate);
+
+        Video v1 = buildVideo(200001L, 100001L, 7, "[\"Java\"]");
+        when(videoLookup.requirePublished(200001L)).thenReturn(v1);
+        when(videoStatsMapper.selectById(200001L)).thenReturn(buildStats(200001L, 50L, 6L, 2L));
+        when(userMapper.selectById(100001L)).thenReturn(buildUser(100001L, "UP主"));
+
+        VideoDetailVO result = cachedVideoService.getVideoDetail(200001L);
+        assertEquals(50L, result.getViewCount());
+        assertEquals(6L, result.getLikeCount());
+        verify(redisTemplate, never()).expire(anyString(), any(Duration.class));
     }
 
     private Video buildVideo(Long videoId, Long userId, Integer categoryId, String tags) {

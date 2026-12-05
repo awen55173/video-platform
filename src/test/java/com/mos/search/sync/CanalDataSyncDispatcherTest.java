@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.List;
 import java.util.Map;
@@ -27,18 +28,22 @@ class CanalDataSyncDispatcherTest {
     void coalescesStatsUpdatesAndRespectsEntityBarriersInOrder() {
         UserIndexSync userIndexSync = mock(UserIndexSync.class);
         VideoIndexSync videoIndexSync = mock(VideoIndexSync.class);
-        CanalDataSyncDispatcher dispatcher = new CanalDataSyncDispatcher(userIndexSync, videoIndexSync);
+        VideoCacheSync videoCacheSync = mock(VideoCacheSync.class);
+        CanalDataSyncDispatcher dispatcher = new CanalDataSyncDispatcher(userIndexSync, videoIndexSync, videoCacheSync);
 
         // video_stats 连续多次更新合并为最终态，遇到 video DELETE 触发屏障先刷前序统计，随后再累积 delete 之后的统计
-        CanalRowChange vs1 = row("video_stats", CanalEntry.EventType.UPDATE,
-                Map.of("video_id", "2001", "view_count", "10", "bullet_count", "1", "is_delete", "0"));
-        CanalRowChange vs2 = row("video_stats", CanalEntry.EventType.UPDATE,
-                Map.of("video_id", "2001", "view_count", "15", "bullet_count", "3", "is_delete", "0"));
+        CanalRowChange vs1 = row("video_stats", CanalEntry.EventType.UPDATE, Map.of(
+                "video_id", "2001", "view_count", "10", "like_count", "2", "coin_count", "1",
+                "favorite_count", "1", "comment_count", "0", "bullet_count", "1", "is_delete", "0"));
+        CanalRowChange vs2 = row("video_stats", CanalEntry.EventType.UPDATE, Map.of(
+                "video_id", "2001", "view_count", "15", "like_count", "5", "coin_count", "2",
+                "favorite_count", "3", "comment_count", "1", "bullet_count", "3", "is_delete", "0"));
         CanalRowChange videoDelete = new CanalRowChange(
                 "mos", "video", CanalEntry.EventType.DELETE,
                 Map.of("video_id", "2001"), Map.of());
-        CanalRowChange vs3 = row("video_stats", CanalEntry.EventType.UPDATE,
-                Map.of("video_id", "2001", "view_count", "20", "bullet_count", "4", "is_delete", "0"));
+        CanalRowChange vs3 = row("video_stats", CanalEntry.EventType.UPDATE, Map.of(
+                "video_id", "2001", "view_count", "20", "like_count", "6", "coin_count", "2",
+                "favorite_count", "3", "comment_count", "1", "bullet_count", "4", "is_delete", "0"));
 
         // user_stats 同理验证屏障：合并前两次 -> user DELETE 屏障 -> 刷新 delete 之后的统计
         CanalRowChange us1 = row("user_stats", CanalEntry.EventType.UPDATE,
@@ -56,10 +61,13 @@ class CanalDataSyncDispatcherTest {
 
         dispatcher.handleBatch(101L, List.of(vs1, vs2, videoDelete, vs3, us1, us2, userDelete, us3, ignoredBullet));
 
-        InOrder videoOrder = inOrder(videoIndexSync);
+        InOrder videoOrder = inOrder(videoIndexSync, videoCacheSync);
         videoOrder.verify(videoIndexSync).updateStatsIfExists(2001L, 15L, 3L);
+        videoOrder.verify(videoCacheSync).updateStatsIfCacheExists(2001L, 15L, 5L, 2L, 3L, 1L, 3L);
         videoOrder.verify(videoIndexSync).handleVideoChange(videoDelete);
+        videoOrder.verify(videoCacheSync).handleVideoChange(videoDelete);
         videoOrder.verify(videoIndexSync).updateStatsIfExists(2001L, 20L, 4L);
+        videoOrder.verify(videoCacheSync).updateStatsIfCacheExists(2001L, 20L, 6L, 2L, 3L, 1L, 4L);
         videoOrder.verifyNoMoreInteractions();
 
         InOrder userOrder = inOrder(userIndexSync);
@@ -73,7 +81,8 @@ class CanalDataSyncDispatcherTest {
     void flushesPendingStatsBeforeNonUpdateStatsEventAndPropagatesErrors() {
         UserIndexSync userIndexSync = mock(UserIndexSync.class);
         VideoIndexSync videoIndexSync = mock(VideoIndexSync.class);
-        CanalDataSyncDispatcher dispatcher = new CanalDataSyncDispatcher(userIndexSync, videoIndexSync);
+        VideoCacheSync videoCacheSync = mock(VideoCacheSync.class);
+        CanalDataSyncDispatcher dispatcher = new CanalDataSyncDispatcher(userIndexSync, videoIndexSync, videoCacheSync);
 
         CanalRowChange vsUpdate = row("video_stats", CanalEntry.EventType.UPDATE,
                 Map.of("video_id", "2002", "view_count", "100", "bullet_count", "8", "is_delete", "0"));
@@ -105,6 +114,7 @@ class CanalDataSyncDispatcherTest {
                 )
                 .withBean("canalConnector", CanalConnector.class, () -> mock(CanalConnector.class))
                 .withBean(ElasticsearchOperations.class, () -> mock(ElasticsearchOperations.class))
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
                 .withBean(UserMapper.class, () -> mock(UserMapper.class))
                 .withBean(UserStatsMapper.class, () -> mock(UserStatsMapper.class))
                 .withBean(VideoStatsMapper.class, () -> mock(VideoStatsMapper.class))
@@ -112,6 +122,7 @@ class CanalDataSyncDispatcherTest {
                 .withUserConfiguration(
                         UserIndexSync.class,
                         VideoIndexSync.class,
+                        VideoCacheSync.class,
                         CanalDataSyncDispatcher.class,
                         CanalConfig.class,
                         CanalSyncRunner.class

@@ -20,10 +20,15 @@ public class CanalDataSyncDispatcher implements CanalBatchHandler {
 
     private final UserIndexSync userIndexSync;
     private final VideoIndexSync videoIndexSync;
+    private final VideoCacheSync videoCacheSync;
 
-    public CanalDataSyncDispatcher(UserIndexSync userIndexSync, VideoIndexSync videoIndexSync) {
+    public CanalDataSyncDispatcher(
+            UserIndexSync userIndexSync,
+            VideoIndexSync videoIndexSync,
+            VideoCacheSync videoCacheSync) {
         this.userIndexSync = userIndexSync;
         this.videoIndexSync = videoIndexSync;
+        this.videoCacheSync = videoCacheSync;
     }
 
     @Override
@@ -44,6 +49,7 @@ public class CanalDataSyncDispatcher implements CanalBatchHandler {
                 case "video" -> {
                     flushVideoStats(pendingVideoStats);
                     videoIndexSync.handleVideoChange(change);
+                    videoCacheSync.handleVideoChange(change);
                 }
                 case "user_stats" -> handleUserStatsRow(change, pendingUserStats);
                 case "user" -> {
@@ -66,6 +72,10 @@ public class CanalDataSyncDispatcher implements CanalBatchHandler {
             if (videoId != null) {
                 pendingVideoStats.put(videoId, new VideoStatsSnapshot(
                         longOrZero(change, "view_count"),
+                        longOrZero(change, "like_count"),
+                        longOrZero(change, "coin_count"),
+                        longOrZero(change, "favorite_count"),
+                        longOrZero(change, "comment_count"),
                         longOrZero(change, "bullet_count")
                 ));
             }
@@ -94,8 +104,18 @@ public class CanalDataSyncDispatcher implements CanalBatchHandler {
             return;
         }
         for (Map.Entry<Long, VideoStatsSnapshot> entry : pendingVideoStats.entrySet()) {
+            long videoId = entry.getKey();
             VideoStatsSnapshot snapshot = entry.getValue();
-            videoIndexSync.updateStatsIfExists(entry.getKey(), snapshot.viewCount(), snapshot.bulletCount());
+            videoIndexSync.updateStatsIfExists(videoId, snapshot.viewCount(), snapshot.bulletCount());
+            videoCacheSync.updateStatsIfCacheExists(
+                    videoId,
+                    snapshot.viewCount(),
+                    snapshot.likeCount(),
+                    snapshot.coinCount(),
+                    snapshot.favoriteCount(),
+                    snapshot.commentCount(),
+                    snapshot.bulletCount()
+            );
         }
         pendingVideoStats.clear();
     }
@@ -116,7 +136,13 @@ public class CanalDataSyncDispatcher implements CanalBatchHandler {
         return value != null ? value : 0L;
     }
 
-    private record VideoStatsSnapshot(long viewCount, long bulletCount) {
+    private record VideoStatsSnapshot(
+            long viewCount,
+            long likeCount,
+            long coinCount,
+            long favoriteCount,
+            long commentCount,
+            long bulletCount) {
     }
 
     private record UserStatsSnapshot(long followers, long videoCount) {

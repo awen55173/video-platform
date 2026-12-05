@@ -54,6 +54,13 @@ public final class RedisConstants {
         return "video:" + videoId + ":bullets:window:" + bucket;
     }
 
+    // ===== 视频详情缓存 =====
+    public static final Duration VIDEO_DETAIL_CACHE_TTL = Duration.ofDays(3);
+
+    public static String videoDetailKey(long videoId) {
+        return "video:detail:" + videoId;
+    }
+
     private RedisConstants() {
     }
 }

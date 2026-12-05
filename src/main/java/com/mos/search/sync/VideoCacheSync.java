@@ -4,17 +4,38 @@ import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.mos.common.RedisConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 
 /**
- * Canal Binlog 驱动的视频详情 Redis Hash 缓存同步（统计仅原地更新已存在 Key，实体变更直接失效缓存）
+ * Canal Binlog 驱动的视频详情 Redis Hash 缓存同步（统计仅通过 Lua 原子校验存在后原地更新，实体变更直接失效缓存）
  */
 @Slf4j
 @Component
 public class VideoCacheSync {
+
+    private static final DefaultRedisScript<Long> UPDATE_STATS_IF_EXISTS_SCRIPT;
+
+    static {
+        UPDATE_STATS_IF_EXISTS_SCRIPT = new DefaultRedisScript<>();
+        UPDATE_STATS_IF_EXISTS_SCRIPT.setResultType(Long.class);
+        UPDATE_STATS_IF_EXISTS_SCRIPT.setScriptText("""
+                if redis.call('EXISTS', KEYS[1]) == 0 then
+                    return 0
+                end
+                redis.call('HSET', KEYS[1],
+                    'viewCount', ARGV[1],
+                    'likeCount', ARGV[2],
+                    'coinCount', ARGV[3],
+                    'favoriteCount', ARGV[4],
+                    'commentCount', ARGV[5],
+                    'bulletCount', ARGV[6])
+                redis.call('EXPIRE', KEYS[1], tonumber(ARGV[7]))
+                return 1
+                """);
+    }
 
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -39,7 +60,7 @@ public class VideoCacheSync {
     }
 
     /**
-     * 仅当 `video:detail:{id}` 已存在时刷新 6 个统计计数与过期时间，避免为冷门视频提前建缓存
+     * 通过 Lua 原子执行 EXISTS + HSET + EXPIRE，仅当 `video:detail:{id}` 已存在时刷新 6 个统计计数并续期，避免竞态写入残缺 Hash
      */
     public void updateStatsIfCacheExists(
             long videoId,
@@ -50,20 +71,22 @@ public class VideoCacheSync {
             long commentCount,
             long bulletCount) {
         String key = RedisConstants.videoDetailKey(videoId);
-        if (!Boolean.TRUE.equals(stringRedisTemplate.hasKey(key))) {
+        Long updated = stringRedisTemplate.execute(
+                UPDATE_STATS_IF_EXISTS_SCRIPT,
+                List.of(key),
+                String.valueOf(viewCount),
+                String.valueOf(likeCount),
+                String.valueOf(coinCount),
+                String.valueOf(favoriteCount),
+                String.valueOf(commentCount),
+                String.valueOf(bulletCount),
+                String.valueOf(RedisConstants.VIDEO_DETAIL_CACHE_TTL.toSeconds())
+        );
+        if (Long.valueOf(1L).equals(updated)) {
+            log.debug("Updated video detail cache stats key={}, viewCount={}, likeCount={}, coinCount={}, favoriteCount={}, commentCount={}, bulletCount={}",
+                    key, viewCount, likeCount, coinCount, favoriteCount, commentCount, bulletCount);
+        } else {
             log.debug("Skipped video detail cache stats update because key absent key={}", key);
-            return;
         }
-        Map<String, String> fields = new LinkedHashMap<>(6);
-        fields.put("viewCount", String.valueOf(viewCount));
-        fields.put("likeCount", String.valueOf(likeCount));
-        fields.put("coinCount", String.valueOf(coinCount));
-        fields.put("favoriteCount", String.valueOf(favoriteCount));
-        fields.put("commentCount", String.valueOf(commentCount));
-        fields.put("bulletCount", String.valueOf(bulletCount));
-        stringRedisTemplate.opsForHash().putAll(key, fields);
-        stringRedisTemplate.expire(key, RedisConstants.VIDEO_DETAIL_CACHE_TTL);
-        log.debug("Updated video detail cache stats key={}, viewCount={}, likeCount={}, coinCount={}, favoriteCount={}, commentCount={}, bulletCount={}",
-                key, viewCount, likeCount, coinCount, favoriteCount, commentCount, bulletCount);
     }
 }

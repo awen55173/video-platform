@@ -41,6 +41,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -277,7 +279,6 @@ class VideoServiceTest {
         when(redisTemplate.opsForHash()).thenReturn(hashOps);
 
         Map<String, Map<Object, Object>> hashStore = new HashMap<>();
-        when(redisTemplate.hasKey(anyString())).thenAnswer(inv -> hashStore.containsKey(inv.getArgument(0, String.class)));
         when(hashOps.entries(anyString())).thenAnswer(inv -> {
             Map<Object, Object> stored = hashStore.get(inv.getArgument(0, String.class));
             return stored == null ? Map.of() : new HashMap<>(stored);
@@ -288,6 +289,24 @@ class VideoServiceTest {
             hashStore.computeIfAbsent(key, k -> new HashMap<>()).putAll(patch);
             return null;
         }).when(hashOps).putAll(anyString(), anyMap());
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                .thenAnswer(inv -> {
+                    List<String> keys = inv.getArgument(1);
+                    if (keys == null || keys.isEmpty()) {
+                        return 0L;
+                    }
+                    Map<Object, Object> target = hashStore.get(keys.get(0));
+                    if (target == null) {
+                        return 0L;
+                    }
+                    target.put("viewCount", String.valueOf((Object) inv.getArgument(2)));
+                    target.put("likeCount", String.valueOf((Object) inv.getArgument(3)));
+                    target.put("coinCount", String.valueOf((Object) inv.getArgument(4)));
+                    target.put("favoriteCount", String.valueOf((Object) inv.getArgument(5)));
+                    target.put("commentCount", String.valueOf((Object) inv.getArgument(6)));
+                    target.put("bulletCount", String.valueOf((Object) inv.getArgument(7)));
+                    return 1L;
+                });
 
         VideoService cachedVideoService = new VideoServiceImpl(
                 videoMapper, videoStatsMapper, categoryMapper, userMapper, videoLookup,

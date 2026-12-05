@@ -38,6 +38,8 @@ public class ElasticsearchIndexInitializer implements ApplicationRunner {
     private final ElasticsearchOperations elasticsearchOperations;
     private final ObjectProvider<SearchIndexRebuildService> rebuildServiceProvider;
     private final boolean rebuildOnStartup;
+    private final Object initLock = new Object();
+    private volatile boolean initialized;
 
     public ElasticsearchIndexInitializer(ElasticsearchOperations elasticsearchOperations) {
         this(elasticsearchOperations, null, false);
@@ -63,10 +65,43 @@ public class ElasticsearchIndexInitializer implements ApplicationRunner {
                         "SearchIndexRebuildService bean missing while mos.elasticsearch.rebuild-on-startup=true");
             }
             log.info("mos.elasticsearch.rebuild-on-startup=true, executing full Elasticsearch index rebuild");
-            rebuildService.rebuildAll();
+            try {
+                rebuildService.rebuildAll();
+                initialized = true;
+            } catch (RuntimeException ex) {
+                // 启动期允许 ES 尚未就绪：记录告警并放行启动，后续写入前由 ensureInitializedIfNeeded() 补建带 IK 的索引与别名
+                log.warn("Elasticsearch unavailable during startup full rebuild; deferring index initialization until ES recovers", ex);
+            }
             return;
         }
-        ensureIndicesInitialized();
+        try {
+            ensureInitializedIfNeeded();
+        } catch (RuntimeException ex) {
+            log.warn("Elasticsearch unavailable during startup index check; deferring IK index/alias initialization until first sync", ex);
+        }
+    }
+
+    /**
+     * 写前懒检查：已就绪时仅一次 volatile 读零开销；若启动期 ES 不可用，则在此补建带 IK Mapping 的物理索引与别名
+     */
+    public void ensureInitializedIfNeeded() {
+        if (initialized) {
+            return;
+        }
+        synchronized (initLock) {
+            if (initialized) {
+                return;
+            }
+            ensureIndicesInitialized();
+            initialized = true;
+        }
+    }
+
+    /**
+     * 返回当前是否已完成 ES 索引与别名初始化检查
+     */
+    public boolean isInitialized() {
+        return initialized;
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.mos.search.sync;
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import com.mos.search.config.ElasticsearchIndexInitializer;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.document.Document;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
@@ -15,6 +16,12 @@ import java.util.Map;
 final class ElasticsearchSyncSupport {
 
     private ElasticsearchSyncSupport() {
+    }
+
+    static void ensureInitializedIfNeeded(ElasticsearchIndexInitializer initializer) {
+        if (initializer != null) {
+            initializer.ensureInitializedIfNeeded();
+        }
     }
 
     static void deleteById(ElasticsearchOperations operations, String indexAlias, long id) {

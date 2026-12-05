@@ -124,9 +124,9 @@ mos:
     destination: ${MOS_CANAL_DESTINATION:example}
     username: ${MOS_CANAL_USERNAME:}
     password: ${MOS_CANAL_PASSWORD:}
-    subscribe: ${MOS_CANAL_SUBSCRIBE:mos\..*}
+    subscribe: '${MOS_CANAL_SUBSCRIBE:mos\..*}'
     batch-size: ${MOS_CANAL_BATCH_SIZE:1000}
-    idle-sleep-ms: ${MOS_CANAL_IDLE_SLEEP_MS:100}
+    idle-sleep-ms: ${MOS_CANAL_IDLE_SLEEP_MS:500}
     initial-backoff-ms: ${MOS_CANAL_INITIAL_BACKOFF_MS:1000}
     max-backoff-ms: ${MOS_CANAL_MAX_BACKOFF_MS:60000}
   elasticsearch:

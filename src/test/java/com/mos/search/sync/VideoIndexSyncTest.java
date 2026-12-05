@@ -2,6 +2,7 @@ package com.mos.search.sync;
 
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mos.search.config.ElasticsearchIndexInitializer;
 import com.mos.search.model.doc.SearchIndexConstants;
 import com.mos.search.model.doc.VideoDoc;
 import com.mos.user.model.entity.User;
@@ -10,6 +11,7 @@ import com.mos.video.model.entity.VideoStats;
 import com.mos.video.repository.VideoStatsMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 import org.springframework.data.elasticsearch.core.query.UpdateQuery;
@@ -24,9 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class VideoIndexSyncTest {
@@ -128,5 +132,30 @@ class VideoIndexSyncTest {
 
         doThrow(new RuntimeException("ES unavailable")).when(esOps).update(any(UpdateQuery.class), eq(index));
         assertThrows(RuntimeException.class, () -> sync.updateStatsIfExists(2002L, 1000L, 67L));
+    }
+
+    @Test
+    void ensuresIkIndicesInitializedBeforeWritingToElasticsearch() {
+        ElasticsearchOperations esOps = mock(ElasticsearchOperations.class);
+        UserMapper userMapper = mock(UserMapper.class);
+        VideoStatsMapper videoStatsMapper = mock(VideoStatsMapper.class);
+        ElasticsearchIndexInitializer initializer = mock(ElasticsearchIndexInitializer.class);
+        VideoIndexSync sync = new VideoIndexSync(esOps, userMapper, videoStatsMapper, objectMapper, initializer);
+
+        CanalRowChange videoChange = new CanalRowChange(
+                "mos", "video", CanalEntry.EventType.INSERT,
+                Map.of(), Map.of("video_id", "2001", "user_id", "1001", "title", "测试视频", "status", "2", "is_delete", "0"));
+
+        sync.handleVideoChange(videoChange);
+        InOrder order = inOrder(initializer, esOps);
+        order.verify(initializer).ensureInitializedIfNeeded();
+        order.verify(esOps).save(any(VideoDoc.class), eq(IndexCoordinates.of(SearchIndexConstants.VIDEO_INDEX_ALIAS)));
+
+        ElasticsearchOperations esOpsBlocked = mock(ElasticsearchOperations.class);
+        doThrow(new IllegalStateException("ES unavailable")).when(initializer).ensureInitializedIfNeeded();
+        VideoIndexSync blockedSync = new VideoIndexSync(
+                esOpsBlocked, userMapper, videoStatsMapper, objectMapper, initializer);
+        assertThrows(IllegalStateException.class, () -> blockedSync.handleVideoChange(videoChange));
+        verifyNoInteractions(esOpsBlocked);
     }
 }

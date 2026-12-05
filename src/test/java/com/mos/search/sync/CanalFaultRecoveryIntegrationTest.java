@@ -24,10 +24,9 @@ import org.springframework.data.elasticsearch.core.document.Document;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 import org.springframework.data.elasticsearch.core.query.UpdateQuery;
 import org.springframework.data.elasticsearch.core.query.UpdateResponse;
-import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -42,8 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -264,8 +263,6 @@ class CanalFaultRecoveryIntegrationTest {
         final CanalConnector connector = mock(CanalConnector.class);
         final ElasticsearchOperations esOps = mock(ElasticsearchOperations.class);
         final StringRedisTemplate stringRedisTemplate = mock(StringRedisTemplate.class);
-        @SuppressWarnings("unchecked")
-        final HashOperations<String, Object, Object> hashOperations = mock(HashOperations.class);
         final UserMapper userMapper = mock(UserMapper.class);
         final UserStatsMapper userStatsMapper = mock(UserStatsMapper.class);
         final VideoStatsMapper videoStatsMapper = mock(VideoStatsMapper.class);
@@ -404,24 +401,31 @@ class CanalFaultRecoveryIntegrationTest {
             });
         }
 
+        @SuppressWarnings("unchecked")
         private void stubRedis() {
-            when(stringRedisTemplate.opsForHash()).thenReturn(hashOperations);
-            when(stringRedisTemplate.hasKey(anyString())).thenAnswer(invocation -> {
-                String key = invocation.getArgument(0);
-                return redisStore.containsKey(key);
-            });
             when(stringRedisTemplate.delete(anyString())).thenAnswer(invocation -> {
                 String key = invocation.getArgument(0);
                 return redisStore.remove(key) != null;
             });
-            when(stringRedisTemplate.expire(anyString(), any(Duration.class))).thenReturn(true);
-            doAnswer(invocation -> {
-                String key = invocation.getArgument(0);
-                Map<?, ?> fields = invocation.getArgument(1);
-                Map<String, String> target = redisStore.computeIfAbsent(key, ignored -> new LinkedHashMap<>());
-                fields.forEach((k, v) -> target.put(String.valueOf(k), String.valueOf(v)));
-                return null;
-            }).when(hashOperations).putAll(anyString(), anyMap());
+            when(stringRedisTemplate.execute(any(RedisScript.class), anyList(), any(Object[].class)))
+                    .thenAnswer(invocation -> {
+                        List<String> keys = invocation.getArgument(1);
+                        if (keys == null || keys.isEmpty()) {
+                            return 0L;
+                        }
+                        String key = keys.get(0);
+                        Map<String, String> target = redisStore.get(key);
+                        if (target == null) {
+                            return 0L;
+                        }
+                        target.put("viewCount", String.valueOf((Object) invocation.getArgument(2)));
+                        target.put("likeCount", String.valueOf((Object) invocation.getArgument(3)));
+                        target.put("coinCount", String.valueOf((Object) invocation.getArgument(4)));
+                        target.put("favoriteCount", String.valueOf((Object) invocation.getArgument(5)));
+                        target.put("commentCount", String.valueOf((Object) invocation.getArgument(6)));
+                        target.put("bulletCount", String.valueOf((Object) invocation.getArgument(7)));
+                        return 1L;
+                    });
         }
 
         private void checkEsAvailable() {

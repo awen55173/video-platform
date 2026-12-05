@@ -52,7 +52,7 @@ class CanalConfigTest {
                     assertEquals("example", cfg.getDestination());
                     assertEquals("mos\\..*", cfg.getSubscribe());
                     assertEquals(1000, cfg.getBatchSize());
-                    assertEquals(100L, cfg.getIdleSleepMs());
+                    assertEquals(500L, cfg.getIdleSleepMs());
                     assertEquals(1000L, cfg.getInitialBackoffMs());
                     assertEquals(60000L, cfg.getMaxBackoffMs());
                     CanalConnector connector = context.getBean(CanalConnector.class);

@@ -17,15 +17,19 @@ import org.springframework.data.elasticsearch.core.index.AliasActions;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -155,6 +159,61 @@ class ElasticsearchIndexInitializerTest {
         assertNotNull(avatarField);
         assertEquals(FieldType.Keyword, avatarField.type());
         assertFalse(avatarField.index());
+    }
+
+    @Test
+    void toleratesEsOutageOnStartupAndLazilyInitializesOnRecovery() {
+        ElasticsearchOperations operations = mock(ElasticsearchOperations.class);
+        IndexOperations videoAliasOps = mock(IndexOperations.class);
+        IndexOperations videoPhysOps = mock(IndexOperations.class);
+        IndexOperations userAliasOps = mock(IndexOperations.class);
+        IndexOperations userPhysOps = mock(IndexOperations.class);
+
+        when(operations.indexOps(IndexCoordinates.of(SearchIndexConstants.VIDEO_INDEX_ALIAS))).thenReturn(videoAliasOps);
+        when(operations.indexOps(IndexCoordinates.of(SearchIndexConstants.VIDEO_INITIAL_INDEX))).thenReturn(videoPhysOps);
+        when(operations.indexOps(IndexCoordinates.of(SearchIndexConstants.USER_INDEX_ALIAS))).thenReturn(userAliasOps);
+        when(operations.indexOps(IndexCoordinates.of(SearchIndexConstants.USER_INITIAL_INDEX))).thenReturn(userPhysOps);
+
+        AtomicBoolean esDown = new AtomicBoolean(true);
+        when(videoAliasOps.exists()).thenAnswer(invocation -> {
+            if (esDown.get()) {
+                throw new IllegalStateException("ES cold start not ready");
+            }
+            return false;
+        });
+        when(userAliasOps.exists()).thenReturn(false);
+
+        org.springframework.data.elasticsearch.core.document.Document mapping =
+                org.springframework.data.elasticsearch.core.document.Document.create();
+        when(videoPhysOps.exists()).thenReturn(false);
+        when(videoPhysOps.createMapping(VideoDoc.class)).thenReturn(mapping);
+        when(videoPhysOps.create(Map.of(), mapping)).thenReturn(true);
+        when(videoPhysOps.alias(any(AliasActions.class))).thenReturn(true);
+
+        when(userPhysOps.exists()).thenReturn(false);
+        when(userPhysOps.createMapping(UserDoc.class)).thenReturn(mapping);
+        when(userPhysOps.create(Map.of(), mapping)).thenReturn(true);
+        when(userPhysOps.alias(any(AliasActions.class))).thenReturn(true);
+
+        ElasticsearchIndexInitializer initializer = new ElasticsearchIndexInitializer(operations);
+
+        // 启动期 ES 不可用：记录告警放行启动，不抛异常，initialized 保持 false
+        initializer.run(new DefaultApplicationArguments());
+        assertFalse(initializer.isInitialized());
+
+        // ES 仍未就绪期间：写入前懒检查抛异常，触发 Canal 回滚重试
+        assertThrows(IllegalStateException.class, initializer::ensureInitializedIfNeeded);
+        assertFalse(initializer.isInitialized());
+
+        // ES 恢复后：首次写入前自动创建带 IK 的索引并绑定别名，此后跳过重复检查
+        esDown.set(false);
+        initializer.ensureInitializedIfNeeded();
+        assertTrue(initializer.isInitialized());
+        initializer.ensureInitializedIfNeeded();
+
+        verify(videoPhysOps, times(1)).create(eq(Map.of()), eq(mapping));
+        verify(userPhysOps, times(1)).create(eq(Map.of()), eq(mapping));
+        verify(operations, times(3)).indexOps(IndexCoordinates.of(SearchIndexConstants.VIDEO_INDEX_ALIAS));
     }
 
     private static void assertAliasAction(AliasActions actions, String expectedIndex, String expectedAlias) {

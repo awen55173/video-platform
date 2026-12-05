@@ -4,12 +4,14 @@ import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.ErrorCause;
 import co.elastic.clients.elasticsearch._types.ErrorResponse;
 import com.alibaba.otter.canal.protocol.CanalEntry;
+import com.mos.search.config.ElasticsearchIndexInitializer;
 import com.mos.search.model.doc.SearchIndexConstants;
 import com.mos.search.model.doc.UserDoc;
 import com.mos.user.model.entity.UserStats;
 import com.mos.user.repository.UserStatsMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 import org.springframework.data.elasticsearch.core.query.UpdateQuery;
@@ -23,9 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class UserIndexSyncTest {
@@ -113,5 +117,28 @@ class UserIndexSyncTest {
         );
         doThrow(outage).when(esOps).update(any(UpdateQuery.class), eq(index));
         assertThrows(ElasticsearchException.class, () -> sync.updateStatsIfExists(1002L, 90L, 9L));
+    }
+
+    @Test
+    void ensuresIkIndicesInitializedBeforeWritingToElasticsearch() {
+        ElasticsearchOperations esOps = mock(ElasticsearchOperations.class);
+        UserStatsMapper userStatsMapper = mock(UserStatsMapper.class);
+        ElasticsearchIndexInitializer initializer = mock(ElasticsearchIndexInitializer.class);
+        UserIndexSync sync = new UserIndexSync(esOps, userStatsMapper, initializer);
+
+        CanalRowChange userChange = new CanalRowChange(
+                "mos", "user", CanalEntry.EventType.INSERT,
+                Map.of(), Map.of("user_id", "1001", "nickname", "测试UP", "is_delete", "0"));
+
+        sync.handleUserChange(userChange);
+        InOrder order = inOrder(initializer, esOps);
+        order.verify(initializer).ensureInitializedIfNeeded();
+        order.verify(esOps).save(any(UserDoc.class), eq(IndexCoordinates.of(SearchIndexConstants.USER_INDEX_ALIAS)));
+
+        ElasticsearchOperations esOpsBlocked = mock(ElasticsearchOperations.class);
+        doThrow(new IllegalStateException("ES unavailable")).when(initializer).ensureInitializedIfNeeded();
+        UserIndexSync blockedSync = new UserIndexSync(esOpsBlocked, userStatsMapper, initializer);
+        assertThrows(IllegalStateException.class, () -> blockedSync.handleUserChange(userChange));
+        verifyNoInteractions(esOpsBlocked);
     }
 }

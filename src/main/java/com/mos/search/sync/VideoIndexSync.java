@@ -3,6 +3,7 @@ package com.mos.search.sync;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mos.search.config.ElasticsearchIndexInitializer;
 import com.mos.search.model.doc.SearchIndexConstants;
 import com.mos.search.model.doc.VideoDoc;
 import com.mos.user.model.entity.User;
@@ -11,6 +12,8 @@ import com.mos.video.model.entity.VideoStats;
 import com.mos.video.model.enums.VideoStatus;
 import com.mos.video.repository.VideoStatsMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
@@ -45,16 +48,38 @@ public class VideoIndexSync {
     private final UserMapper userMapper;
     private final VideoStatsMapper videoStatsMapper;
     private final ObjectMapper objectMapper;
+    private final ElasticsearchIndexInitializer indexInitializer;
 
     public VideoIndexSync(
             ElasticsearchOperations elasticsearchOperations,
             UserMapper userMapper,
             VideoStatsMapper videoStatsMapper,
             ObjectMapper objectMapper) {
+        this(elasticsearchOperations, userMapper, videoStatsMapper, objectMapper, (ElasticsearchIndexInitializer) null);
+    }
+
+    @Autowired
+    public VideoIndexSync(
+            ElasticsearchOperations elasticsearchOperations,
+            UserMapper userMapper,
+            VideoStatsMapper videoStatsMapper,
+            ObjectMapper objectMapper,
+            ObjectProvider<ElasticsearchIndexInitializer> indexInitializerProvider) {
+        this(elasticsearchOperations, userMapper, videoStatsMapper, objectMapper,
+                indexInitializerProvider == null ? null : indexInitializerProvider.getIfAvailable());
+    }
+
+    VideoIndexSync(
+            ElasticsearchOperations elasticsearchOperations,
+            UserMapper userMapper,
+            VideoStatsMapper videoStatsMapper,
+            ObjectMapper objectMapper,
+            ElasticsearchIndexInitializer indexInitializer) {
         this.elasticsearchOperations = elasticsearchOperations;
         this.userMapper = userMapper;
         this.videoStatsMapper = videoStatsMapper;
         this.objectMapper = objectMapper;
+        this.indexInitializer = indexInitializer;
     }
 
     /**
@@ -65,6 +90,7 @@ public class VideoIndexSync {
         if (videoId == null) {
             return;
         }
+        ElasticsearchSyncSupport.ensureInitializedIfNeeded(indexInitializer);
         boolean removed = change.eventType() == CanalEntry.EventType.DELETE
                 || Integer.valueOf(1).equals(change.getInt("is_delete"))
                 || !VideoStatus.isPublished(change.getInt("status"));
@@ -105,6 +131,7 @@ public class VideoIndexSync {
      * 仅当视频文档已在 ES 中存在时，局部更新播放量与弹幕数
      */
     public void updateStatsIfExists(long videoId, long viewCount, long bulletCount) {
+        ElasticsearchSyncSupport.ensureInitializedIfNeeded(indexInitializer);
         boolean updated = ElasticsearchSyncSupport.partialUpdateIfExists(
                 elasticsearchOperations,
                 SearchIndexConstants.VIDEO_INDEX_ALIAS,

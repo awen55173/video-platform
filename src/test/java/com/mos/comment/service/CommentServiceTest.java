@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -189,18 +190,27 @@ class CommentServiceTest {
                 assertThrows(BusinessException.class,
                         () -> commentService.deleteComment(cancelRequest(800003L, 200001L))).getCode());
 
-        Comment own = buildComment(800004L, 200001L, 100001L, 0L, 0L, 0L, "自己评论");
+        Comment own = buildComment(800004L, 200001L, 100001L, 0L, 0L, 0L, "自己顶层评论");
         when(commentMapper.selectById(800004L)).thenReturn(own);
-        when(commentMapper.delete(ArgumentMatchers.<Wrapper<Comment>>any())).thenReturn(0);
+        when(commentMapper.softDeleteCommentTree(800004L, 200001L)).thenReturn(0);
         assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(),
                 assertThrows(BusinessException.class,
                         () -> commentService.deleteComment(cancelRequest(800004L, 200001L))).getCode());
-        verify(videoStatsMapper, never()).decrementCommentCount(anyLong());
+        verify(videoStatsMapper, never()).decrementCommentCountBy(anyLong(), anyInt());
 
-        when(commentMapper.delete(ArgumentMatchers.<Wrapper<Comment>>any())).thenReturn(1);
-        when(videoStatsMapper.decrementCommentCount(200001L)).thenReturn(1);
+        // 顶层评论含 2 条回复 -> 级联软删共 3 条并扣减 3
+        when(commentMapper.softDeleteCommentTree(800004L, 200001L)).thenReturn(3);
+        when(videoStatsMapper.decrementCommentCountBy(200001L, 3)).thenReturn(1);
         assertTrue(commentService.deleteComment(cancelRequest(800004L, 200001L)));
-        verify(videoStatsMapper).decrementCommentCount(200001L);
+        verify(videoStatsMapper).decrementCommentCountBy(200001L, 3);
+
+        // 回复评论 -> 仅软删单条并扣减 1
+        Comment ownReply = buildComment(800005L, 200001L, 100001L, 800004L, 800004L, 100002L, "自己回复");
+        when(commentMapper.selectById(800005L)).thenReturn(ownReply);
+        when(commentMapper.softDeleteSingleComment(800005L, 200001L)).thenReturn(1);
+        when(videoStatsMapper.decrementCommentCountBy(200001L, 1)).thenReturn(1);
+        assertTrue(commentService.deleteComment(cancelRequest(800005L, 200001L)));
+        verify(videoStatsMapper).decrementCommentCountBy(200001L, 1);
     }
 
     @Test

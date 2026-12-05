@@ -27,24 +27,42 @@ import java.util.Optional;
 public class AuthInterceptor implements HandlerInterceptor {
 
     public static final List<String> DEFAULT_OPTIONAL_AUTH_PATTERNS = List.of("/video/detail", "/video/detail/**");
+    public static final List<OptionalAuthRule> DEFAULT_OPTIONAL_AUTH_RULES = List.of(
+            new OptionalAuthRule(null, "/video/detail"),
+            new OptionalAuthRule(null, "/video/detail/**"),
+            new OptionalAuthRule(HttpMethod.GET, "/feedback/reactions")
+    );
 
     private final SessionAuthentication sessionAuthentication;
     private final ObjectMapper objectMapper;
-    private final List<String> optionalAuthPatterns;
+    private final List<OptionalAuthRule> optionalAuthRules;
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
     @Autowired
     public AuthInterceptor(SessionAuthentication sessionAuthentication, ObjectMapper objectMapper) {
-        this(sessionAuthentication, objectMapper, DEFAULT_OPTIONAL_AUTH_PATTERNS);
+        this(sessionAuthentication, DEFAULT_OPTIONAL_AUTH_RULES, objectMapper);
     }
 
     public AuthInterceptor(
             SessionAuthentication sessionAuthentication,
             ObjectMapper objectMapper,
             List<String> optionalAuthPatterns) {
+        this(
+                sessionAuthentication,
+                optionalAuthPatterns == null
+                        ? List.of()
+                        : optionalAuthPatterns.stream().map(pattern -> new OptionalAuthRule(null, pattern)).toList(),
+                objectMapper
+        );
+    }
+
+    private AuthInterceptor(
+            SessionAuthentication sessionAuthentication,
+            List<OptionalAuthRule> optionalAuthRules,
+            ObjectMapper objectMapper) {
         this.sessionAuthentication = sessionAuthentication;
+        this.optionalAuthRules = optionalAuthRules == null ? List.of() : List.copyOf(optionalAuthRules);
         this.objectMapper = objectMapper;
-        this.optionalAuthPatterns = optionalAuthPatterns == null ? List.of() : List.copyOf(optionalAuthPatterns);
     }
 
     @Override
@@ -76,12 +94,20 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private boolean isOptionalAuthPath(HttpServletRequest request) {
         String applicationPath = resolveApplicationPath(request);
-        for (String pattern : optionalAuthPatterns) {
-            if (pathMatcher.match(pattern, applicationPath)) {
+        String requestMethod = request.getMethod();
+        for (OptionalAuthRule rule : optionalAuthRules) {
+            boolean methodMatches = rule.method() == null || rule.method().matches(requestMethod);
+            if (methodMatches && pathMatcher.match(rule.pattern(), applicationPath)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 按 HTTP 方法区分的可选认证规则（method 为 null 时匹配任意方法）
+     */
+    public record OptionalAuthRule(HttpMethod method, String pattern) {
     }
 
     private String resolveApplicationPath(HttpServletRequest request) {

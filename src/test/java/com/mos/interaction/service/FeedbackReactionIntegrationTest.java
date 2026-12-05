@@ -186,6 +186,20 @@ class FeedbackReactionIntegrationTest {
         assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
                 assertThrows(BusinessException.class,
                         () -> feedbackReactionService.setReaction(req("VIDEO", 2001L, true))).getCode());
+
+        // 7. 已下架视频下的历史表态记录在批量查询中也必须被过滤（返回 0 赞且 liked=false）
+        jdbcTemplate.update(
+                "INSERT INTO feedback_reaction (reaction_id, source, item_id, user_id, reaction_type) "
+                        + "VALUES (99001, 'COMMENT', 3002, 20001, 1)");
+        jdbcTemplate.update(
+                "INSERT INTO feedback_reaction (reaction_id, source, item_id, user_id, reaction_type) "
+                        + "VALUES (99002, 'BULLET', 4002, 20001, 1)");
+        List<FeedbackReactionVO> offlineComments = feedbackReactionService.getReactions("COMMENT", List.of(3002L));
+        List<FeedbackReactionVO> offlineBullets = feedbackReactionService.getReactions("BULLET", List.of(4002L));
+        assertEquals(0L, offlineComments.get(0).getLikeCount());
+        assertFalse(offlineComments.get(0).isLiked());
+        assertEquals(0L, offlineBullets.get(0).getLikeCount());
+        assertFalse(offlineBullets.get(0).isLiked());
     }
 
     private static FeedbackReactionRequest req(String source, long itemId, boolean liked) {

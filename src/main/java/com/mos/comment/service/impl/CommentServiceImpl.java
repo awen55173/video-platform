@@ -164,14 +164,14 @@ public class CommentServiceImpl implements CommentService {
         ThrowUtils.throwIf(!Objects.equals(existing.getUserId(), userId), ErrorCode.NO_AUTH_ERROR, "无权删除他人评论");
         ThrowUtils.throwIf(!Objects.equals(existing.getVideoId(), videoId), ErrorCode.PARAMS_ERROR, "评论与视频不匹配");
 
-        int deleted = commentMapper.delete(
-                new LambdaQueryWrapper<Comment>()
-                        .eq(Comment::getCommentId, commentId)
-                        .eq(Comment::getUserId, userId)
-                        .eq(Comment::getVideoId, videoId));
-        ThrowUtils.throwIf(deleted != 1, ErrorCode.NOT_FOUND_ERROR, "评论不存在或已删除");
+        // 与创作者删评论保持口径一致：删除顶层评论时级联软删整棵回复树，按实际删除行数扣减 comment_count
+        boolean isRootComment = existing.getRootId() == null || existing.getRootId() == 0L;
+        int deleted = isRootComment
+                ? commentMapper.softDeleteCommentTree(commentId, videoId)
+                : commentMapper.softDeleteSingleComment(commentId, videoId);
+        ThrowUtils.throwIf(deleted <= 0, ErrorCode.NOT_FOUND_ERROR, "评论不存在或已删除");
 
-        int updated = videoStatsMapper.decrementCommentCount(videoId);
+        int updated = videoStatsMapper.decrementCommentCountBy(videoId, deleted);
         ThrowUtils.throwIf(updated != 1, ErrorCode.SYSTEM_ERROR, "更新视频评论统计失败");
         return true;
     }

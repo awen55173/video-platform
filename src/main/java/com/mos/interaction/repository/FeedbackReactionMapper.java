@@ -46,25 +46,56 @@ public interface FeedbackReactionMapper extends BaseMapper<FeedbackReaction> {
             @Param("userId") Long userId);
 
     /**
-     * 一次查询完成批量点赞数统计与当前用户是否点赞判定
+     * 一次查询完成已发布视频下有效评论的点赞数统计与当前用户是否点赞判定
      */
     @Select("""
             <script>
-            SELECT item_id AS itemId,
+            SELECT r.item_id AS itemId,
                    COUNT(*) AS likeCount,
-                   MAX(CASE WHEN user_id = #{viewerUserId} THEN 1 ELSE 0 END) AS viewerLiked
-            FROM feedback_reaction
-            WHERE source = #{source}
-              AND item_id IN
+                   MAX(CASE WHEN r.user_id = #{viewerUserId} THEN 1 ELSE 0 END) AS viewerLiked
+            FROM feedback_reaction r
+            INNER JOIN comment c ON c.comment_id = r.item_id
+            INNER JOIN video v ON v.video_id = c.video_id
+            WHERE r.source = 'COMMENT'
+              AND c.is_delete = 0
+              AND v.is_delete = 0
+              AND v.status = #{publishedStatus}
+              AND r.item_id IN
               <foreach collection="itemIds" item="itemId" open="(" separator="," close=")">
                 #{itemId}
               </foreach>
-            GROUP BY item_id
+            GROUP BY r.item_id
             </script>
             """)
-    List<ReactionSummaryRow> selectReactionSummaries(
-            @Param("source") String source,
+    List<ReactionSummaryRow> selectCommentReactionSummaries(
             @Param("itemIds") List<Long> itemIds,
+            @Param("publishedStatus") int publishedStatus,
+            @Param("viewerUserId") Long viewerUserId);
+
+    /**
+     * 一次查询完成已发布视频下弹幕的点赞数统计与当前用户是否点赞判定
+     */
+    @Select("""
+            <script>
+            SELECT r.item_id AS itemId,
+                   COUNT(*) AS likeCount,
+                   MAX(CASE WHEN r.user_id = #{viewerUserId} THEN 1 ELSE 0 END) AS viewerLiked
+            FROM feedback_reaction r
+            INNER JOIN bullet b ON b.bullet_id = r.item_id
+            INNER JOIN video v ON v.video_id = b.video_id
+            WHERE r.source = 'BULLET'
+              AND v.is_delete = 0
+              AND v.status = #{publishedStatus}
+              AND r.item_id IN
+              <foreach collection="itemIds" item="itemId" open="(" separator="," close=")">
+                #{itemId}
+              </foreach>
+            GROUP BY r.item_id
+            </script>
+            """)
+    List<ReactionSummaryRow> selectBulletReactionSummaries(
+            @Param("itemIds") List<Long> itemIds,
+            @Param("publishedStatus") int publishedStatus,
             @Param("viewerUserId") Long viewerUserId);
 
     @Data

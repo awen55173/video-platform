@@ -15,6 +15,7 @@ import com.mos.interaction.repository.FeedbackReactionMapper;
 import com.mos.interaction.repository.FeedbackReactionMapper.ReactionSummaryRow;
 import com.mos.interaction.service.FeedbackReactionService;
 import com.mos.security.CurrentUser;
+import com.mos.video.model.enums.VideoStatus;
 import com.mos.video.service.VideoLookup;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,8 +81,7 @@ public class FeedbackReactionServiceImpl implements FeedbackReactionService {
             reactionMapper.deleteReaction(source.dbValue(), itemId, userId);
         }
 
-        List<ReactionSummaryRow> summaries =
-                reactionMapper.selectReactionSummaries(source.dbValue(), List.of(itemId), userId);
+        List<ReactionSummaryRow> summaries = queryReactionSummaries(source, List.of(itemId), userId);
         ReactionSummaryRow summary = summaries.isEmpty() ? null : summaries.get(0);
         return toVo(source, itemId, summary);
     }
@@ -101,14 +101,22 @@ public class FeedbackReactionServiceImpl implements FeedbackReactionService {
 
         long viewerUserId = CurrentUser.getUserId().orElse(-1L);
         List<Long> queryIds = new ArrayList<>(uniqueIds);
-        Map<Long, ReactionSummaryRow> summaryMap = reactionMapper
-                .selectReactionSummaries(source.dbValue(), queryIds, viewerUserId)
+        Map<Long, ReactionSummaryRow> summaryMap = queryReactionSummaries(source, queryIds, viewerUserId)
                 .stream()
                 .collect(Collectors.toMap(ReactionSummaryRow::getItemId, Function.identity(), (a, b) -> a));
 
         return queryIds.stream()
                 .map(id -> toVo(source, id, summaryMap.get(id)))
                 .toList();
+    }
+
+    private List<ReactionSummaryRow> queryReactionSummaries(
+            FeedbackReactionSource source, List<Long> itemIds, long viewerUserId) {
+        int published = VideoStatus.PUBLISHED.getCode();
+        return switch (source) {
+            case COMMENT -> reactionMapper.selectCommentReactionSummaries(itemIds, published, viewerUserId);
+            case BULLET -> reactionMapper.selectBulletReactionSummaries(itemIds, published, viewerUserId);
+        };
     }
 
     private long resolveTargetVideoId(FeedbackReactionSource source, long itemId) {

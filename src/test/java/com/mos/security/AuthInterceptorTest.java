@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,6 +26,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -39,7 +41,10 @@ class AuthInterceptorTest {
     @BeforeEach
     void setUp() {
         AuthInterceptor interceptor = new AuthInterceptor(sessionAuthentication, new ObjectMapper());
-        mockMvc = MockMvcBuilders.standaloneSetup(new ProtectedTestController(), new OptionalAuthTestController())
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                        new ProtectedTestController(),
+                        new OptionalAuthTestController(),
+                        new FeedbackReactionsAuthTestController())
                 .addInterceptors(interceptor)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -115,6 +120,33 @@ class AuthInterceptorTest {
                 .andExpect(jsonPath("$.data").value(-1L));
     }
 
+    @Test
+    void shouldAllowGuestGetFeedbackReactionsWhileEnforcingAuthOnPut() throws Exception {
+        when(sessionAuthentication.authenticate("Bearer valid-token")).thenReturn(Optional.of(100001L));
+        lenient().when(sessionAuthentication.authenticate(null)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/feedback/reactions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(-1L));
+
+        mockMvc.perform(get("/feedback/reactions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(100001L));
+
+        mockMvc.perform(put("/feedback/reactions"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(ErrorCode.NOT_LOGIN_ERROR.getCode()));
+
+        mockMvc.perform(put("/feedback/reactions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(100001L));
+    }
+
     @RestController
     @RequestMapping("/protected")
     static class ProtectedTestController {
@@ -142,6 +174,21 @@ class AuthInterceptorTest {
         @GetMapping("/{id}")
         public BaseResponse<Long> detailById(@PathVariable Long id) {
             return ResultUtils.success(CurrentUser.getUserId().orElse(-1L));
+        }
+    }
+
+    @RestController
+    @RequestMapping("/feedback/reactions")
+    static class FeedbackReactionsAuthTestController {
+
+        @GetMapping
+        public BaseResponse<Long> list() {
+            return ResultUtils.success(CurrentUser.getUserId().orElse(-1L));
+        }
+
+        @PutMapping
+        public BaseResponse<Long> set() {
+            return ResultUtils.success(CurrentUser.requireUserId());
         }
     }
 }

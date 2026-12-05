@@ -132,6 +132,7 @@ mos:
   elasticsearch:
     enabled: ${MOS_ES_ENABLED:true}
     init-indices: ${MOS_ES_INIT_INDICES:true}
+    rebuild-on-startup: ${MOS_ES_REBUILD_ON_STARTUP:false}
 
 rocketmq:
   name-server: ${ROCKETMQ_NAME_SERVER:127.0.0.1:${ROCKETMQ_NAMESRV_PORT:9876}}

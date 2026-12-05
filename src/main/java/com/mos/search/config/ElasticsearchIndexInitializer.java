@@ -3,7 +3,11 @@ package com.mos.search.config;
 import com.mos.search.model.doc.SearchIndexConstants;
 import com.mos.search.model.doc.UserDoc;
 import com.mos.search.model.doc.VideoDoc;
+import com.mos.search.service.SearchIndexRebuildService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,7 +23,7 @@ import org.springframework.stereotype.Component;
 import java.util.Map;
 
 /**
- * 启动期自动初始化 Elasticsearch 物理索引、IK Mapping 与查询别名（支持零停机别名切换重建）
+ * 启动期自动初始化 Elasticsearch 物理索引、IK Mapping 与查询别名，或按配置触发全量重建
  */
 @Slf4j
 @Component
@@ -32,13 +36,36 @@ import java.util.Map;
 public class ElasticsearchIndexInitializer implements ApplicationRunner {
 
     private final ElasticsearchOperations elasticsearchOperations;
+    private final ObjectProvider<SearchIndexRebuildService> rebuildServiceProvider;
+    private final boolean rebuildOnStartup;
 
     public ElasticsearchIndexInitializer(ElasticsearchOperations elasticsearchOperations) {
+        this(elasticsearchOperations, null, false);
+    }
+
+    @Autowired
+    public ElasticsearchIndexInitializer(
+            ElasticsearchOperations elasticsearchOperations,
+            ObjectProvider<SearchIndexRebuildService> rebuildServiceProvider,
+            @Value("${mos.elasticsearch.rebuild-on-startup:false}") boolean rebuildOnStartup) {
         this.elasticsearchOperations = elasticsearchOperations;
+        this.rebuildServiceProvider = rebuildServiceProvider;
+        this.rebuildOnStartup = rebuildOnStartup;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        if (rebuildOnStartup) {
+            SearchIndexRebuildService rebuildService =
+                    rebuildServiceProvider == null ? null : rebuildServiceProvider.getIfAvailable();
+            if (rebuildService == null) {
+                throw new IllegalStateException(
+                        "SearchIndexRebuildService bean missing while mos.elasticsearch.rebuild-on-startup=true");
+            }
+            log.info("mos.elasticsearch.rebuild-on-startup=true, executing full Elasticsearch index rebuild");
+            rebuildService.rebuildAll();
+            return;
+        }
         ensureIndicesInitialized();
     }
 

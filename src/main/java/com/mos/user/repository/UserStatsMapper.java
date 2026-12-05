@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDate;
+
 /**
  * 用户统计表 Mapper
  */
@@ -53,4 +55,18 @@ public interface UserStatsMapper extends BaseMapper<UserStats> {
      */
     @Update("UPDATE user_stats SET video_count = video_count - 1 WHERE user_id = #{userId} AND video_count > 0 AND is_delete = 0")
     int decrementVideoCount(@Param("userId") Long userId);
+
+    /**
+     * 条件原子发放每日在线奖励（仅当日首次领取生效，并发安全且无需锁）
+     */
+    @Update("""
+            UPDATE user_stats
+            SET coin_count = coin_count + 1,
+                last_online_reward_date = #{today},
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE user_id = #{userId}
+              AND is_delete = 0
+              AND (last_online_reward_date IS NULL OR last_online_reward_date < #{today})
+            """)
+    int claimDailyOnlineReward(@Param("userId") Long userId, @Param("today") LocalDate today);
 }

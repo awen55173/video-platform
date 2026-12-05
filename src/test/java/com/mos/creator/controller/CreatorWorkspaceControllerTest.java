@@ -5,8 +5,10 @@ import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
 import com.mos.creator.model.dto.CreatorVideoEditRequest;
 import com.mos.creator.model.dto.CreatorVideoStatusRequest;
+import com.mos.creator.model.vo.CreatorFeedbackItemVO;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
+import com.mos.creator.service.CreatorFeedbackService;
 import com.mos.creator.service.CreatorWorkspaceService;
 import com.mos.video.model.enums.VideoStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,11 +39,15 @@ class CreatorWorkspaceControllerTest {
     @Mock
     private CreatorWorkspaceService creatorWorkspaceService;
 
+    @Mock
+    private CreatorFeedbackService creatorFeedbackService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new CreatorWorkspaceController(creatorWorkspaceService))
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                        new CreatorWorkspaceController(creatorWorkspaceService, creatorFeedbackService))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -214,5 +220,33 @@ class CreatorWorkspaceControllerTest {
                 .andExpect(jsonPath("$.code").value(0));
 
         verify(creatorWorkspaceService).deleteVideo(2001L);
+    }
+
+    @Test
+    void routesCreatorFeedbackListAndDeleteEndpoints() throws Exception {
+        CreatorPageVO<CreatorFeedbackItemVO> feedbackPage = CreatorPageVO.<CreatorFeedbackItemVO>builder()
+                .page(1)
+                .pageSize(20)
+                .hasMore(false)
+                .items(List.of(CreatorFeedbackItemVO.builder()
+                        .source("DANMAKU")
+                        .itemId(4001L)
+                        .videoId(2001L)
+                        .content("高能弹幕")
+                        .build()))
+                .build();
+        when(creatorFeedbackService.listFeedback("DANMAKU", 1, 20)).thenReturn(feedbackPage);
+
+        mockMvc.perform(get("/creator/feedback").param("source", "DANMAKU"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.items[0].itemId").value(4001))
+                .andExpect(jsonPath("$.data.items[0].source").value("DANMAKU"));
+
+        mockMvc.perform(delete("/creator/feedback/DANMAKU/4001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(creatorFeedbackService).deleteFeedback("DANMAKU", 4001L);
     }
 }

@@ -6,7 +6,9 @@ import lombok.Data;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -65,5 +67,68 @@ public interface CommentMapper extends BaseMapper<Comment> {
     class ReplyCountRow {
         private Long rootId;
         private Integer replyCount;
+    }
+
+    /**
+     * 创作者查询名下未删除视频收到的评论（LIMIT+1 判断 hasMore）
+     */
+    @Select("""
+            SELECT c.comment_id AS commentId,
+                   c.video_id   AS videoId,
+                   v.title      AS videoTitle,
+                   c.user_id    AS userId,
+                   c.parent_id  AS parentId,
+                   c.content    AS content,
+                   c.like_count AS likeCount,
+                   c.create_time AS createTime
+            FROM comment c
+            INNER JOIN video v ON c.video_id = v.video_id
+            WHERE v.user_id = #{ownerUserId}
+              AND v.is_delete = 0
+              AND c.is_delete = 0
+            ORDER BY c.create_time DESC, c.comment_id DESC
+            LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<CreatorCommentRow> selectCreatorCommentsPage(
+            @Param("ownerUserId") Long ownerUserId,
+            @Param("offset") int offset,
+            @Param("limit") int limit);
+
+    /**
+     * 级联逻辑删除顶层评论及其全部未删除回复
+     */
+    @Update("""
+            UPDATE comment
+            SET is_delete = 1,
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE video_id = #{videoId}
+              AND is_delete = 0
+              AND (comment_id = #{commentId} OR root_id = #{commentId})
+            """)
+    int softDeleteCommentTree(@Param("commentId") Long commentId, @Param("videoId") Long videoId);
+
+    /**
+     * 逻辑删除单条回复评论
+     */
+    @Update("""
+            UPDATE comment
+            SET is_delete = 1,
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE comment_id = #{commentId}
+              AND video_id = #{videoId}
+              AND is_delete = 0
+            """)
+    int softDeleteSingleComment(@Param("commentId") Long commentId, @Param("videoId") Long videoId);
+
+    @Data
+    class CreatorCommentRow {
+        private Long commentId;
+        private Long videoId;
+        private String videoTitle;
+        private Long userId;
+        private Long parentId;
+        private String content;
+        private Long likeCount;
+        private LocalDateTime createTime;
     }
 }

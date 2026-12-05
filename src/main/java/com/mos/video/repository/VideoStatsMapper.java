@@ -53,4 +53,25 @@ public interface VideoStatsMapper extends BaseMapper<VideoStats> {
      */
     @Update("UPDATE video_stats SET comment_count = comment_count - 1 WHERE video_id = #{videoId} AND comment_count > 0 AND is_delete = 0")
     int decrementCommentCount(@Param("videoId") Long videoId);
+
+    /**
+     * 按实际删除条数扣减视频评论数（防止出现负数）
+     */
+    @Update("""
+            UPDATE video_stats
+            SET comment_count = CASE WHEN comment_count >= #{delta} THEN comment_count - #{delta} ELSE 0 END
+            WHERE video_id = #{videoId} AND is_delete = 0
+            """)
+    int decrementCommentCountBy(@Param("videoId") Long videoId, @Param("delta") int delta);
+
+    /**
+     * 删除弹幕时扣减弹幕数并递增 bullet_revision（驱动历史弹幕窗口缓存立即失效）
+     */
+    @Update("""
+            UPDATE video_stats
+            SET bullet_count = CASE WHEN bullet_count > 0 THEN bullet_count - 1 ELSE 0 END,
+                bullet_revision = bullet_revision + 1
+            WHERE video_id = #{videoId} AND is_delete = 0
+            """)
+    int decrementBulletCountAndBumpRevision(@Param("videoId") Long videoId);
 }

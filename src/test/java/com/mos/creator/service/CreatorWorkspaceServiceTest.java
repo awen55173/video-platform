@@ -2,6 +2,7 @@ package com.mos.creator.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.creator.model.dto.CreatorVideoEditRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.impl.CreatorWorkspaceServiceImpl;
@@ -29,6 +30,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -137,6 +142,92 @@ class CreatorWorkspaceServiceTest {
         assertEquals(1, tailPage.getItems().size());
         assertEquals(VideoStatus.PENDING_REVIEW.getLabel(), tailPage.getItems().get(0).getStatusLabel());
         verify(videoStatsMapper).selectBatchIds(List.of(4001L));
+    }
+
+    @Test
+    void editVideoDemotesPublishedToPendingAndRejectsStaleExpectedValues() {
+        CreatorWorkspaceService service = new CreatorWorkspaceServiceImpl(videoMapper, videoStatsMapper);
+        authenticateAs(1001L);
+
+        // 1. 已发布视频编辑内容 -> 状态回退为 PENDING_REVIEW(1)
+        Video published = buildVideo(2001L, 1001L, VideoStatus.PUBLISHED.getCode(), "原标题");
+        when(videoMapper.selectOwnedForUpdate(2001L, 1001L)).thenReturn(published);
+        when(videoMapper.updateCreatorVideoContent(
+                2001L, 1001L, "新标题", "新简介", VideoStatus.PENDING_REVIEW.getCode()))
+                .thenReturn(1);
+        VideoStats stats = new VideoStats();
+        stats.setVideoId(2001L);
+        stats.setViewCount(99L);
+        when(videoStatsMapper.selectById(2001L)).thenReturn(stats);
+
+        CreatorVideoEditRequest editPublished = editRequest("新标题", "新简介", "原标题", "简介");
+        CreatorVideoItemVO result = service.editVideo(2001L, editPublished);
+        assertEquals("新标题", result.getTitle());
+        assertEquals("新简介", result.getDescription());
+        assertEquals(VideoStatus.PENDING_REVIEW.getCode(), result.getStatus());
+        assertEquals(99L, result.getViewCount());
+        verify(videoMapper).updateCreatorVideoContent(
+                2001L, 1001L, "新标题", "新简介", VideoStatus.PENDING_REVIEW.getCode());
+
+        // 2. 已下架视频编辑内容 -> 维持 OFFLINE(0) 状态
+        Video offline = buildVideo(2002L, 1001L, VideoStatus.OFFLINE.getCode(), "下架原标题");
+        when(videoMapper.selectOwnedForUpdate(2002L, 1001L)).thenReturn(offline);
+        when(videoMapper.updateCreatorVideoContent(
+                2002L, 1001L, "下架新标题", "", VideoStatus.OFFLINE.getCode()))
+                .thenReturn(1);
+
+        CreatorVideoItemVO offlineResult = service.editVideo(
+                2002L, editRequest("下架新标题", null, "下架原标题", "简介"));
+        assertEquals(VideoStatus.OFFLINE.getCode(), offlineResult.getStatus());
+        assertEquals("", offlineResult.getDescription());
+
+        // 3. 内容完全未变 -> 幂等返回且不写库、不降级已发布状态
+        Video unchangedPublished = buildVideo(2003L, 1001L, VideoStatus.PUBLISHED.getCode(), "未改标题");
+        when(videoMapper.selectOwnedForUpdate(2003L, 1001L)).thenReturn(unchangedPublished);
+        CreatorVideoItemVO unchangedResult = service.editVideo(
+                2003L, editRequest("  未改标题 ", " 简介 ", "未改标题", "简介"));
+        assertEquals(VideoStatus.PUBLISHED.getCode(), unchangedResult.getStatus());
+        verify(videoMapper, never()).updateCreatorVideoContent(
+                org.mockito.ArgumentMatchers.eq(2003L), anyLong(), anyString(), anyString(), anyInt());
+
+        // 4. 期望旧值不匹配 -> CONFLICT_ERROR("稿件已更新，请刷新后编辑")
+        Video staleTarget = buildVideo(2004L, 1001L, VideoStatus.PUBLISHED.getCode(), "已被别人改过的标题");
+        when(videoMapper.selectOwnedForUpdate(2004L, 1001L)).thenReturn(staleTarget);
+        BusinessException conflictEx = assertThrows(BusinessException.class,
+                () -> service.editVideo(2004L, editRequest("覆盖标题", "新简介", "旧标题", "简介")));
+        assertEquals(ErrorCode.CONFLICT_ERROR.getCode(), conflictEx.getCode());
+        assertEquals("稿件已更新，请刷新后编辑", conflictEx.getMessage());
+
+        // 5. 他人或不存在视频 -> NOT_FOUND_ERROR("视频不存在")
+        when(videoMapper.selectOwnedForUpdate(9999L, 1001L)).thenReturn(null);
+        BusinessException notFoundEx = assertThrows(BusinessException.class,
+                () -> service.editVideo(9999L, editRequest("新标题", "", "旧标题", "")));
+        assertEquals(ErrorCode.NOT_FOUND_ERROR.getCode(), notFoundEx.getCode());
+        assertEquals("视频不存在", notFoundEx.getMessage());
+
+        // 6. 非法入参校检（空标题 / 超长标题 / 超长简介 / 缺失期望值）
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.editVideo(2001L, editRequest("   ", "", "原标题", "简介"))).getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.editVideo(2001L, editRequest("a".repeat(256), "", "原标题", "简介"))).getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.editVideo(2001L, editRequest("新标题", "b".repeat(4097), "原标题", "简介"))).getCode());
+        assertEquals(ErrorCode.PARAMS_ERROR.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.editVideo(2001L, editRequest("新标题", "", null, "简介"))).getCode());
+    }
+
+    private static CreatorVideoEditRequest editRequest(
+            String title, String description, String expectedTitle, String expectedDescription) {
+        CreatorVideoEditRequest req = new CreatorVideoEditRequest();
+        req.setTitle(title);
+        req.setDescription(description);
+        req.setExpectedTitle(expectedTitle);
+        req.setExpectedDescription(expectedDescription);
+        return req;
     }
 
     private static void authenticateAs(long userId) {

@@ -2,6 +2,7 @@ package com.mos.creator.service;
 
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
+import com.mos.creator.model.dto.CreatorVideoEditRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.security.CurrentUser;
@@ -17,6 +18,15 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -158,5 +168,95 @@ class CreatorWorkspaceIntegrationTest {
         assertEquals(2001L, page2.getItems().get(0).getVideoId());
         assertEquals("已下架", page2.getItems().get(0).getStatusLabel());
         assertEquals(10L, page2.getItems().get(0).getViewCount());
+    }
+
+    @Test
+    void concurrentTwoTabEditsWithSameExpectedValuesAllowOnlyOneWinner() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 1001L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        // 1. 顺序双标签页模拟：均基于初始 ("已发布稿件", "") 打开编辑页，A 提交后 B 被乐观校验拦截
+        CreatorVideoEditRequest tabA = new CreatorVideoEditRequest();
+        tabA.setTitle("标签页A标题");
+        tabA.setDescription("标签页A简介");
+        tabA.setExpectedTitle("已发布稿件");
+        tabA.setExpectedDescription("");
+
+        CreatorVideoEditRequest tabB = new CreatorVideoEditRequest();
+        tabB.setTitle("标签页B标题");
+        tabB.setDescription("标签页B简介");
+        tabB.setExpectedTitle("已发布稿件");
+        tabB.setExpectedDescription("");
+
+        CreatorVideoItemVO savedA = creatorWorkspaceService.editVideo(2003L, tabA);
+        assertEquals("标签页A标题", savedA.getTitle());
+        assertEquals("标签页A简介", savedA.getDescription());
+        assertEquals(VideoStatus.PENDING_REVIEW.getCode(), savedA.getStatus());
+
+        BusinessException conflictB = assertThrows(BusinessException.class,
+                () -> creatorWorkspaceService.editVideo(2003L, tabB));
+        assertEquals(ErrorCode.CONFLICT_ERROR.getCode(), conflictB.getCode());
+        assertEquals("稿件已更新，请刷新后编辑", conflictB.getMessage());
+
+        String dbTitle = jdbcTemplate.queryForObject(
+                "SELECT title FROM video WHERE video_id = 2003", String.class);
+        Integer dbStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM video WHERE video_id = 2003", Integer.class);
+        assertEquals("标签页A标题", dbTitle);
+        assertEquals(VideoStatus.PENDING_REVIEW.getCode(), dbStatus);
+
+        // 2. 真实双线程并发编辑同一待审稿件 2002：FOR UPDATE 串行化后仅一个线程成功，另一个收到 CONFLICT_ERROR
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<Object>> futures = new ArrayList<>();
+            for (String label : List.of("并发线程1", "并发线程2")) {
+                Callable<Object> task = () -> {
+                    MockHttpServletRequest threadReq = new MockHttpServletRequest();
+                    threadReq.setAttribute(CurrentUser.REQUEST_USER_ID_ATTR, 1001L);
+                    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(threadReq));
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    try {
+                        CreatorVideoEditRequest req = new CreatorVideoEditRequest();
+                        req.setTitle(label + "标题");
+                        req.setDescription(label + "简介");
+                        req.setExpectedTitle("待审核稿件");
+                        req.setExpectedDescription("");
+                        return creatorWorkspaceService.editVideo(2002L, req);
+                    } catch (BusinessException ex) {
+                        return ex;
+                    } finally {
+                        RequestContextHolder.resetRequestAttributes();
+                    }
+                };
+                futures.add(pool.submit(task));
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            List<CreatorVideoItemVO> winners = new ArrayList<>();
+            List<BusinessException> conflicts = new ArrayList<>();
+            for (Future<Object> future : futures) {
+                Object outcome = future.get(10, TimeUnit.SECONDS);
+                if (outcome instanceof CreatorVideoItemVO vo) {
+                    winners.add(vo);
+                } else if (outcome instanceof BusinessException ex) {
+                    conflicts.add(ex);
+                }
+            }
+            assertEquals(1, winners.size());
+            assertEquals(1, conflicts.size());
+            assertEquals(ErrorCode.CONFLICT_ERROR.getCode(), conflicts.get(0).getCode());
+            assertEquals("稿件已更新，请刷新后编辑", conflicts.get(0).getMessage());
+
+            String finalTitle = jdbcTemplate.queryForObject(
+                    "SELECT title FROM video WHERE video_id = 2002", String.class);
+            assertEquals(winners.get(0).getTitle(), finalTitle);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

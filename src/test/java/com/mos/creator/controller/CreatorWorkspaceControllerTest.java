@@ -3,6 +3,7 @@ package com.mos.creator.controller;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
 import com.mos.common.GlobalExceptionHandler;
+import com.mos.creator.model.dto.CreatorVideoEditRequest;
 import com.mos.creator.model.vo.CreatorPageVO;
 import com.mos.creator.model.vo.CreatorVideoItemVO;
 import com.mos.creator.service.CreatorWorkspaceService;
@@ -12,14 +13,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -92,6 +97,65 @@ class CreatorWorkspaceControllerTest {
                 .thenThrow(new BusinessException(ErrorCode.PARAMS_ERROR, "页码非法"));
 
         mockMvc.perform(get("/creator/videos").param("page", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
+    }
+
+    @Test
+    void routesPatchEditVideoAndMapsConflictAndValidationErrors() throws Exception {
+        CreatorVideoItemVO updated = CreatorVideoItemVO.builder()
+                .videoId(2001L)
+                .title("新标题")
+                .description("新简介")
+                .status(VideoStatus.PENDING_REVIEW.getCode())
+                .statusLabel(VideoStatus.PENDING_REVIEW.getLabel())
+                .build();
+        when(creatorWorkspaceService.editVideo(eq(2001L), any(CreatorVideoEditRequest.class))).thenReturn(updated);
+
+        mockMvc.perform(patch("/creator/videos/2001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "新标题",
+                                  "description": "新简介",
+                                  "expectedTitle": "旧标题",
+                                  "expectedDescription": "旧简介"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.videoId").value(2001))
+                .andExpect(jsonPath("$.data.title").value("新标题"))
+                .andExpect(jsonPath("$.data.status").value(1));
+
+        verify(creatorWorkspaceService).editVideo(eq(2001L), any(CreatorVideoEditRequest.class));
+
+        when(creatorWorkspaceService.editVideo(eq(2002L), any(CreatorVideoEditRequest.class)))
+                .thenThrow(new BusinessException(ErrorCode.CONFLICT_ERROR, "稿件已更新，请刷新后编辑"));
+
+        mockMvc.perform(patch("/creator/videos/2002")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "标签页B",
+                                  "description": "简介",
+                                  "expectedTitle": "旧标题",
+                                  "expectedDescription": ""
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(ErrorCode.CONFLICT_ERROR.getCode()))
+                .andExpect(jsonPath("$.message").value("稿件已更新，请刷新后编辑"));
+
+        mockMvc.perform(patch("/creator/videos/2001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": " ",
+                                  "expectedTitle": "旧标题",
+                                  "expectedDescription": ""
+                                }
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(ErrorCode.PARAMS_ERROR.getCode()));
     }

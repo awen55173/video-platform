@@ -5,6 +5,7 @@ import com.mos.video.model.entity.Video;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -65,4 +66,22 @@ public interface VideoMapper extends BaseMapper<Video> {
             @Param("userId") Long userId,
             @Param("offset") int offset,
             @Param("limit") int limit);
+
+    /**
+     * 更新创作者稿件标题、简介及联动状态
+     */
+    @Update("""
+            UPDATE video
+            SET title = #{title},
+                description = #{description},
+                status = #{status},
+                update_time = CURRENT_TIMESTAMP(3)
+            WHERE video_id = #{videoId} AND user_id = #{userId} AND is_delete = 0
+            """)
+    int updateCreatorVideoContent(
+            @Param("videoId") Long videoId,
+            @Param("userId") Long userId,
+            @Param("title") String title,
+            @Param("description") String description,
+            @Param("status") Integer status);
 }

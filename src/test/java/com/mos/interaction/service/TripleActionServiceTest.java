@@ -192,7 +192,7 @@ class TripleActionServiceTest {
     }
 
     @Test
-    void handlesConcurrentDuplicateLikeFavoriteViaForUpdateAndSkipsUserStatsOnDuplicateCoin() {
+    void handlesConcurrentDuplicateLikeFavoriteViaForShareAndSkipsUserStatsOnDuplicateCoin() {
         VideoLike racedLike = new VideoLike();
         racedLike.setLikeId(501L);
         Favorite racedFavorite = new Favorite();
@@ -204,8 +204,8 @@ class TripleActionServiceTest {
         when(videoLikeMapper.insert(any(VideoLike.class))).thenThrow(new DuplicateKeyException("dup like"));
         when(favoriteMapper.insert(any(Favorite.class))).thenThrow(new DuplicateKeyException("dup fav"));
         when(coinMapper.insert(any(Coin.class))).thenThrow(new DuplicateKeyException("dup coin"));
-        when(videoLikeMapper.selectByUserAndVideoForUpdate(100001L, 200001L)).thenReturn(racedLike);
-        when(favoriteMapper.selectByUserAndVideoForUpdate(100001L, 200001L)).thenReturn(racedFavorite);
+        when(videoLikeMapper.selectByUserAndVideoForShare(100001L, 200001L)).thenReturn(racedLike);
+        when(favoriteMapper.selectByUserAndVideoForShare(100001L, 200001L)).thenReturn(racedFavorite);
 
         TripleActionVO vo = tripleActionService.tripleAction(actionRequest(200001L, 100001L));
 
@@ -216,8 +216,8 @@ class TripleActionServiceTest {
         assertEquals(601L, vo.getFavoriteId());
         assertEquals(1, transactionOperations.rollbackToSavepointCount);
         assertEquals(1, transactionOperations.releaseSavepointCount);
-        verify(videoLikeMapper).selectByUserAndVideoForUpdate(100001L, 200001L);
-        verify(favoriteMapper).selectByUserAndVideoForUpdate(100001L, 200001L);
+        verify(videoLikeMapper).selectByUserAndVideoForShare(100001L, 200001L);
+        verify(favoriteMapper).selectByUserAndVideoForShare(100001L, 200001L);
         verify(userStatsMapper, never()).deductCoinCount(anyLong(), anyInt());
         verify(userStatsMapper, never()).incrementCoinCount(anyLong(), anyInt());
         verify(videoStatsMapper, never()).incrementLikeCount(anyLong());

@@ -1,5 +1,6 @@
 package com.mos.upload.service;
 
+import com.mos.testsupport.AbstractMySqlIntegrationTest;
 import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -16,10 +17,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -39,10 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
-@ActiveProfiles("test")
 @IntegrationTest
-class UploadSessionsIntegrationTest {
+class UploadSessionsIntegrationTest extends AbstractMySqlIntegrationTest {
 
     @Autowired
     private UploadSessions uploadSessions;
@@ -55,52 +52,6 @@ class UploadSessionsIntegrationTest {
 
     @BeforeEach
     void setUpTables() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `user` (
-                    user_id     BIGINT       NOT NULL PRIMARY KEY,
-                    phone       VARCHAR(20),
-                    email       VARCHAR(128),
-                    password    VARCHAR(255) NOT NULL DEFAULT '',
-                    nickname    VARCHAR(64)  NOT NULL DEFAULT '',
-                    avatar      VARCHAR(512) NOT NULL DEFAULT '',
-                    gender      TINYINT      NOT NULL DEFAULT 0,
-                    description VARCHAR(512) NOT NULL DEFAULT '',
-                    state       VARCHAR(32)  NOT NULL DEFAULT 'normal',
-                    role        VARCHAR(32)  NOT NULL DEFAULT 'user',
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete   TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS upload_session (
-                    upload_id   VARCHAR(36)   NOT NULL PRIMARY KEY,
-                    owner_id    BIGINT        NOT NULL,
-                    file_hash   VARCHAR(64)   NOT NULL,
-                    size_bytes  BIGINT        NOT NULL,
-                    file_type   VARCHAR(16)   NOT NULL,
-                    status      VARCHAR(16)   NOT NULL,
-                    fence       BIGINT        NOT NULL DEFAULT 0,
-                    lease_until TIMESTAMP(3)  NULL,
-                    file_url    VARCHAR(2048) NULL,
-                    create_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    expires_at  TIMESTAMP(3)  NOT NULL,
-                    cleaned_at  TIMESTAMP(3)  NULL
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `file` (
-                    file_id     BIGINT        NOT NULL PRIMARY KEY,
-                    file_hash   VARCHAR(64)   NOT NULL,
-                    size_bytes  BIGINT        NOT NULL DEFAULT 0,
-                    file_url    VARCHAR(2048) NOT NULL DEFAULT '',
-                    create_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete   TINYINT       NOT NULL DEFAULT 0
-                )
-                """);
-
         cleanUpAll();
         jdbcTemplate.update("""
                 INSERT INTO `user` (user_id, email, nickname, is_delete)

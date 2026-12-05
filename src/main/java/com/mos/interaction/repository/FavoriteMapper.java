@@ -13,8 +13,8 @@ import org.apache.ibatis.annotations.Select;
 public interface FavoriteMapper extends BaseMapper<Favorite> {
 
     /**
-     * 当前读查询收藏记录，避免 MySQL REPEATABLE READ 下竞态冲突后读到旧快照
+     * 当前读查询收藏记录，使用共享锁避免 MySQL REPEATABLE READ 下竞态冲突后读到旧快照及 S 锁升级死锁
      */
-    @Select("SELECT favorite_id, user_id, video_id, create_time FROM favorite WHERE user_id = #{userId} AND video_id = #{videoId} FOR UPDATE")
-    Favorite selectByUserAndVideoForUpdate(@Param("userId") long userId, @Param("videoId") long videoId);
+    @Select("SELECT favorite_id, user_id, video_id, create_time FROM favorite WHERE user_id = #{userId} AND video_id = #{videoId} FOR SHARE")
+    Favorite selectByUserAndVideoForShare(@Param("userId") long userId, @Param("videoId") long videoId);
 }

@@ -1,5 +1,6 @@
 package com.mos.interaction.service;
 
+import com.mos.testsupport.AbstractMySqlIntegrationTest;
 import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -11,11 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -34,11 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
-@ActiveProfiles("test")
-@TestPropertySource(properties = "mos.rate-limit.triple-per-minute=1000")
 @IntegrationTest
-class TripleActionIntegrationTest {
+class TripleActionIntegrationTest extends AbstractMySqlIntegrationTest {
 
     @Autowired
     private TripleActionService tripleActionService;
@@ -48,81 +43,6 @@ class TripleActionIntegrationTest {
 
     @BeforeEach
     void setUpTablesAndSeed() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS user_stats (
-                    user_id                 BIGINT       NOT NULL PRIMARY KEY,
-                    followers               BIGINT       NOT NULL DEFAULT 0,
-                    following               BIGINT       NOT NULL DEFAULT 0,
-                    video_count             BIGINT       NOT NULL DEFAULT 0,
-                    coin_count              BIGINT       NOT NULL DEFAULT 0,
-                    last_online_reward_date DATE,
-                    create_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete               TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS video (
-                    video_id    BIGINT        NOT NULL PRIMARY KEY,
-                    user_id     BIGINT        NOT NULL,
-                    category_id INT           NOT NULL DEFAULT 0,
-                    title       VARCHAR(255)  NOT NULL DEFAULT '',
-                    cover_url   VARCHAR(2048) NOT NULL DEFAULT '',
-                    file_url    VARCHAR(2048) NOT NULL DEFAULT '',
-                    type        TINYINT       NOT NULL DEFAULT 0,
-                    duration    DOUBLE        NOT NULL DEFAULT 0,
-                    tags        VARCHAR(2048) NOT NULL DEFAULT '[]',
-                    description VARCHAR(4096) NOT NULL DEFAULT '',
-                    status      TINYINT       NOT NULL DEFAULT 0,
-                    create_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete   TINYINT       NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS video_stats (
-                    video_id        BIGINT       NOT NULL PRIMARY KEY,
-                    view_count      BIGINT       NOT NULL DEFAULT 0,
-                    like_count      BIGINT       NOT NULL DEFAULT 0,
-                    coin_count      BIGINT       NOT NULL DEFAULT 0,
-                    favorite_count  BIGINT       NOT NULL DEFAULT 0,
-                    comment_count   BIGINT       NOT NULL DEFAULT 0,
-                    bullet_count    BIGINT       NOT NULL DEFAULT 0,
-                    bullet_revision BIGINT       NOT NULL DEFAULT 0,
-                    create_time     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete       TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS video_like (
-                    like_id     BIGINT       NOT NULL PRIMARY KEY,
-                    user_id     BIGINT       NOT NULL,
-                    video_id    BIGINT       NOT NULL,
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    CONSTRAINT uk_video_like_user_video UNIQUE (user_id, video_id)
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS favorite (
-                    favorite_id BIGINT       NOT NULL PRIMARY KEY,
-                    user_id     BIGINT       NOT NULL,
-                    video_id    BIGINT       NOT NULL,
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    CONSTRAINT uk_favorite_user_video UNIQUE (user_id, video_id)
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS coin (
-                    coin_id     BIGINT       NOT NULL PRIMARY KEY,
-                    user_id     BIGINT       NOT NULL,
-                    video_id    BIGINT       NOT NULL,
-                    amount      TINYINT      NOT NULL DEFAULT 1,
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    CONSTRAINT uk_coin_user_video UNIQUE (user_id, video_id)
-                )
-                """);
-
         cleanUpRows();
         jdbcTemplate.update("""
                 INSERT INTO video (video_id, user_id, category_id, title, status, is_delete)

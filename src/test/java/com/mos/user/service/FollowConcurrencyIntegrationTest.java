@@ -1,5 +1,6 @@
 package com.mos.user.service;
 
+import com.mos.testsupport.AbstractMySqlIntegrationTest;
 import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -11,11 +12,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -32,11 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
-@ActiveProfiles("test")
-@TestPropertySource(properties = "mos.rate-limit.follow-per-minute=1000")
 @IntegrationTest
-class FollowConcurrencyIntegrationTest {
+class FollowConcurrencyIntegrationTest extends AbstractMySqlIntegrationTest {
 
     private static final int CONCURRENT_THREADS = 50;
 
@@ -48,46 +43,6 @@ class FollowConcurrencyIntegrationTest {
 
     @BeforeEach
     void setUpTablesAndSeed() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `user` (
-                    user_id     BIGINT       NOT NULL PRIMARY KEY,
-                    phone       VARCHAR(20),
-                    email       VARCHAR(128),
-                    password    VARCHAR(255) NOT NULL DEFAULT '',
-                    nickname    VARCHAR(64)  NOT NULL DEFAULT '',
-                    avatar      VARCHAR(512) NOT NULL DEFAULT '',
-                    gender      TINYINT      NOT NULL DEFAULT 0,
-                    description VARCHAR(512) NOT NULL DEFAULT '',
-                    state       VARCHAR(32)  NOT NULL DEFAULT 'normal',
-                    role        VARCHAR(32)  NOT NULL DEFAULT 'user',
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete   TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS user_stats (
-                    user_id                 BIGINT       NOT NULL PRIMARY KEY,
-                    followers               BIGINT       NOT NULL DEFAULT 0,
-                    following               BIGINT       NOT NULL DEFAULT 0,
-                    video_count             BIGINT       NOT NULL DEFAULT 0,
-                    coin_count              BIGINT       NOT NULL DEFAULT 0,
-                    last_online_reward_date DATE,
-                    create_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete               TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS follow (
-                    follow_id   BIGINT       NOT NULL PRIMARY KEY,
-                    follower_id BIGINT       NOT NULL,
-                    followee_id BIGINT       NOT NULL,
-                    create_time TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    CONSTRAINT uk_follow_pair UNIQUE (follower_id, followee_id)
-                )
-                """);
-
         cleanUpRows();
         jdbcTemplate.update("INSERT INTO `user` (user_id, nickname, is_delete) VALUES (100001, '粉丝甲', 0)");
         jdbcTemplate.update("INSERT INTO `user` (user_id, nickname, is_delete) VALUES (100002, 'UP主乙', 0)");

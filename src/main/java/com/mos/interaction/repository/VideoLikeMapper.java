@@ -13,8 +13,8 @@ import org.apache.ibatis.annotations.Select;
 public interface VideoLikeMapper extends BaseMapper<VideoLike> {
 
     /**
-     * 当前读查询点赞记录，避免 MySQL REPEATABLE READ 下竞态冲突后读到旧快照
+     * 当前读查询点赞记录，使用共享锁避免 MySQL REPEATABLE READ 下竞态冲突后读到旧快照及 S 锁升级死锁
      */
-    @Select("SELECT like_id, user_id, video_id, create_time FROM video_like WHERE user_id = #{userId} AND video_id = #{videoId} FOR UPDATE")
-    VideoLike selectByUserAndVideoForUpdate(@Param("userId") long userId, @Param("videoId") long videoId);
+    @Select("SELECT like_id, user_id, video_id, create_time FROM video_like WHERE user_id = #{userId} AND video_id = #{videoId} FOR SHARE")
+    VideoLike selectByUserAndVideoForShare(@Param("userId") long userId, @Param("videoId") long videoId);
 }

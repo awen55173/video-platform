@@ -1,0 +1,23 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.apache.rocketmq.spring.autoconfigure.RocketMQAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchRepositoriesAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.elasticsearch.ReactiveElasticsearchRepositoriesAutoConfiguration
+  flyway:
+    enabled: true
+  datasource:
+    hikari:
+      maximum-pool-size: 30
+      minimum-idle: 5
+
+mos:
+  rate-limit:
+    like-per-minute: 1000
+    favorite-per-minute: 1000
+    coin-per-minute: 1000
+    triple-per-minute: 1000
+    follow-per-minute: 1000

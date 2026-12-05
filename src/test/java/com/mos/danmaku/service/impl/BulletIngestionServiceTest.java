@@ -1,5 +1,6 @@
 package com.mos.danmaku.service.impl;
 
+import com.mos.testsupport.AbstractMySqlIntegrationTest;
 import com.mos.testsupport.IntegrationTest;
 import com.mos.common.BusinessException;
 import com.mos.common.ErrorCode;
@@ -10,9 +11,7 @@ import com.mos.danmaku.service.BulletPayloadHasher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -25,10 +24,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@SpringBootTest
-@ActiveProfiles("test")
 @IntegrationTest
-class BulletIngestionServiceTest {
+class BulletIngestionServiceTest extends AbstractMySqlIntegrationTest {
 
     @Autowired
     private BulletIngestionService bulletIngestionService;
@@ -38,51 +35,6 @@ class BulletIngestionServiceTest {
 
     @BeforeEach
     void setUpTablesAndSeedData() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `user` (
-                    `user_id`   BIGINT       NOT NULL PRIMARY KEY,
-                    `nickname`  VARCHAR(64)  NOT NULL DEFAULT '',
-                    `is_delete` TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `video` (
-                    `video_id`  BIGINT  NOT NULL PRIMARY KEY,
-                    `user_id`   BIGINT  NOT NULL,
-                    `status`    TINYINT NOT NULL DEFAULT 0,
-                    `is_delete` TINYINT NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `video_stats` (
-                    `video_id`        BIGINT  NOT NULL PRIMARY KEY,
-                    `bullet_count`    BIGINT  NOT NULL DEFAULT 0,
-                    `bullet_revision` BIGINT  NOT NULL DEFAULT 0,
-                    `is_delete`       TINYINT NOT NULL DEFAULT 0
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `bullet` (
-                    `bullet_id`     BIGINT       NOT NULL PRIMARY KEY,
-                    `video_id`      BIGINT       NOT NULL,
-                    `user_id`       BIGINT       NOT NULL,
-                    `content`       VARCHAR(512) NOT NULL DEFAULT '',
-                    `color`         VARCHAR(32)  NOT NULL DEFAULT '#FFFFFF',
-                    `playback_time` DOUBLE       NOT NULL DEFAULT 0,
-                    `like_count`    BIGINT       NOT NULL DEFAULT 0,
-                    `create_time`   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-                )
-                """);
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS `deleted_bullet` (
-                    `bullet_id`    BIGINT      NOT NULL PRIMARY KEY,
-                    `video_id`     BIGINT      NOT NULL,
-                    `user_id`      BIGINT      NOT NULL,
-                    `payload_hash` CHAR(64)    NOT NULL,
-                    `deleted_at`   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-                )
-                """);
-
         jdbcTemplate.update("DELETE FROM deleted_bullet");
         jdbcTemplate.update("DELETE FROM bullet");
         jdbcTemplate.update("DELETE FROM video_stats");
@@ -128,7 +80,10 @@ class BulletIngestionServiceTest {
                 "SELECT video_id, user_id, content, color, playback_time, create_time FROM bullet WHERE bullet_id = 9001");
         assertEquals("高能", b1.get("content"));
         assertEquals("#A1B2C3", b1.get("color"));
-        LocalDateTime storedUtc = ((Timestamp) b1.get("create_time")).toLocalDateTime();
+        Object rawCreateTime = b1.get("create_time");
+        LocalDateTime storedUtc = rawCreateTime instanceof Timestamp ts
+                ? ts.toLocalDateTime()
+                : (LocalDateTime) rawCreateTime;
         assertEquals(LocalDateTime.ofInstant(t1, ZoneOffset.UTC), storedUtc);
 
         assertVideoStats(200001L, 2L, 1L);

@@ -1,5 +1,6 @@
 package com.mos.user.service;
 
+import com.mos.testsupport.AbstractMySqlIntegrationTest;
 import com.mos.testsupport.IntegrationTest;
 import com.mos.common.TimeConstants;
 import com.mos.security.CurrentUser;
@@ -10,10 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -35,10 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
-@ActiveProfiles("test")
 @IntegrationTest
-class DailyOnlineRewardIntegrationTest {
+class DailyOnlineRewardIntegrationTest extends AbstractMySqlIntegrationTest {
 
     @Autowired
     private UserStatsMapper userStatsMapper;
@@ -51,19 +48,6 @@ class DailyOnlineRewardIntegrationTest {
 
     @BeforeEach
     void setUpTableAndSeed() {
-        jdbcTemplate.execute("""
-                CREATE TABLE IF NOT EXISTS user_stats (
-                    user_id                 BIGINT       NOT NULL PRIMARY KEY,
-                    followers               BIGINT       NOT NULL DEFAULT 0,
-                    following               BIGINT       NOT NULL DEFAULT 0,
-                    video_count             BIGINT       NOT NULL DEFAULT 0,
-                    coin_count              BIGINT       NOT NULL DEFAULT 0,
-                    last_online_reward_date DATE,
-                    create_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    update_time             TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-                    is_delete               TINYINT      NOT NULL DEFAULT 0
-                )
-                """);
         jdbcTemplate.execute("DELETE FROM user_stats");
         jdbcTemplate.update(
                 "INSERT INTO user_stats (user_id, coin_count, last_online_reward_date, is_delete) VALUES (?, ?, NULL, 0)",

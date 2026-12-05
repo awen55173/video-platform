@@ -32,7 +32,7 @@ import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
 /**
- * 一键三连服务实现：事务外限流；事务内幂等补齐点赞、收藏、投币，冲突回查走当前读（FOR UPDATE）规避 REPEATABLE READ 快照读，
+ * 一键三连服务实现：事务外限流；事务内幂等补齐点赞、收藏、投币，冲突回查走当前读（FOR SHARE）规避 REPEATABLE READ 快照读与 S 锁升级死锁，
  * 投币采用“先插 coin + Savepoint 回滚”避免余额不足或冲突路径锁热点 user_stats 行
  */
 @Service
@@ -113,7 +113,7 @@ public class TripleActionServiceImpl implements TripleActionService {
                 () -> videoLikeMapper.selectOne(new LambdaQueryWrapper<VideoLike>()
                         .eq(VideoLike::getUserId, userId)
                         .eq(VideoLike::getVideoId, videoId)),
-                () -> videoLikeMapper.selectByUserAndVideoForUpdate(userId, videoId),
+                () -> videoLikeMapper.selectByUserAndVideoForShare(userId, videoId),
                 id -> {
                     VideoLike like = new VideoLike();
                     like.setLikeId(id);
@@ -133,7 +133,7 @@ public class TripleActionServiceImpl implements TripleActionService {
                 () -> favoriteMapper.selectOne(new LambdaQueryWrapper<Favorite>()
                         .eq(Favorite::getUserId, userId)
                         .eq(Favorite::getVideoId, videoId)),
-                () -> favoriteMapper.selectByUserAndVideoForUpdate(userId, videoId),
+                () -> favoriteMapper.selectByUserAndVideoForShare(userId, videoId),
                 id -> {
                     Favorite favorite = new Favorite();
                     favorite.setFavoriteId(id);
@@ -167,7 +167,7 @@ public class TripleActionServiceImpl implements TripleActionService {
             int inserted = inserter.applyAsInt(newRecord);
             ThrowUtils.throwIf(inserted != 1, ErrorCode.SYSTEM_ERROR, "保存" + actionLabel + "记录失败");
         } catch (DuplicateKeyException ex) {
-            // MySQL REPEATABLE READ 下普通 SELECT 仍见旧 ReadView，必须走当前读（FOR UPDATE）读取并发已提交记录
+            // MySQL REPEATABLE READ 下普通 SELECT 仍见旧 ReadView，必须走当前读（FOR SHARE）读取并发已提交记录，同时避免 S 锁升级 X 锁死锁
             T raced = currentReadFinder.get();
             ThrowUtils.throwIf(raced == null, ErrorCode.SYSTEM_ERROR, "查询并发" + actionLabel + "记录失败");
             return idExtractor.applyAsLong(raced);

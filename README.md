@@ -118,8 +118,6 @@ HTTP 接口统一挂载在 `/api` 上下文路径下（[application.yml](src/mai
    docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
    ```
 
-   > 若你复用了曾经以 `local` Profile 运行过的本地 `mysql_data` 数据卷（库内已写入 `R__seed_local_dev_data.sql` 记录），启动前请设置 `$env:SPRING_PROFILES_ACTIVE='local'` 再执行 `up -d`。
-
 3. 首次启动（或 `down -v` 清空重建后）初始化 MinIO 存储桶（见 [deploy/README.md](deploy/README.md)）：
 
    ```powershell

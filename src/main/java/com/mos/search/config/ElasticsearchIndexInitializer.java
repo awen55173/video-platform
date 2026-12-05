@@ -6,7 +6,6 @@ import com.mos.search.model.doc.VideoDoc;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.IndexOperations;
@@ -24,8 +23,12 @@ import java.util.Map;
  */
 @Slf4j
 @Component
-@ConditionalOnBean(ElasticsearchOperations.class)
-@ConditionalOnProperty(prefix = "mos.elasticsearch", name = "init-indices", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(
+        prefix = "mos.elasticsearch",
+        name = {"enabled", "init-indices"},
+        havingValue = "true",
+        matchIfMissing = true
+)
 public class ElasticsearchIndexInitializer implements ApplicationRunner {
 
     private final ElasticsearchOperations elasticsearchOperations;

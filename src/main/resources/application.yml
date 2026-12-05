@@ -130,6 +130,7 @@ mos:
     initial-backoff-ms: ${MOS_CANAL_INITIAL_BACKOFF_MS:1000}
     max-backoff-ms: ${MOS_CANAL_MAX_BACKOFF_MS:60000}
   elasticsearch:
+    enabled: ${MOS_ES_ENABLED:true}
     init-indices: ${MOS_ES_INIT_INDICES:true}
 
 rocketmq:

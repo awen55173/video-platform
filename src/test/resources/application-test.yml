@@ -32,6 +32,7 @@ mos:
   canal:
     enabled: false
   elasticsearch:
+    enabled: false
     init-indices: false
   minio:
     enabled: false
